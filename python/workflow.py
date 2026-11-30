@@ -84,7 +84,7 @@ def document(state):
     else:
         check(record, "Document intelligence", "Extraction", "pass", "Extracted structured data and source references.")
         for conflict in sorted(set(source.get("conflicts", []))):
-            check(record, "Document intelligence", "Spreadsheet consistency", "review", conflict)
+            check(record, "Document intelligence", "Source consistency", "review", conflict)
     log_checks(record, "Document intelligence", 0)
     if source.get("model_trace"):
         activity(record, "Document intelligence", "Completed", source["model_trace"])
@@ -522,7 +522,7 @@ class Workspace:
             for key in changed:
                 evidence[key] = {"source": "Manual review", "method": "Corrected", "text": str(fields.get(key))}
             conflicts = [issue for issue in old.get("conflicts", [])
-                         if not any(issue.startswith(key + " differs") for key in changed)
+                         if not any(issue.startswith((key + " differs", key + " OCR score")) for key in changed)
                          and not (items != old["items"] and issue.startswith("Line item at "))]
             source.update(fields=fields, items=items, evidence=evidence, conflicts=conflicts,
                           activity=list(old["activity"]))

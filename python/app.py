@@ -1,6 +1,7 @@
 """Streamlit interface for the local Python/LangGraph edition."""
 
 import hmac
+from pathlib import Path
 import json
 import os
 
@@ -140,7 +141,7 @@ def main():
     ws = database(os.environ.get("FINPILOT_DB", "finpilot.sqlite3"))
     st.sidebar.title("FinPilot AI")
     st.sidebar.caption("Local Python / LangGraph edition")
-    page = st.sidebar.radio("Workspace", ["Overview", "Upload", "Invoice register", "Approval centre", "Activity", "Agent control", "Supervisor activity", "Exception investigation", "Accounting drafts", "Audit centre", "Reports", "Knowledge base", "Configuration"])
+    page = st.sidebar.radio("Workspace", ["Overview", "Upload", "Invoice register", "Approval centre", "Activity", "Agent control", "Supervisor activity", "Exception investigation", "Accounting drafts", "Audit centre", "Reports", "Knowledge base", "Evaluation centre", "Configuration"])
     records = ws.records()
     st.title(page)
     if page == "Overview":
@@ -187,7 +188,15 @@ def main():
         events = [{"Invoice": r["fields"].get("number") or r["filename"], **event} for r in records for event in r["activity"]]
         st.dataframe(pd.DataFrame(sorted(events, key=lambda row: row["time"], reverse=True)), hide_index=True, width="stretch")
     elif page == "Reports":
-        st.json(finance_summary(records), expanded=False)
+        summary = finance_summary(records)
+        question = st.selectbox("Question about this workspace", ["How much approved spend does each supplier have?",
+                               "Which exceptions recur most often?", "How many invoices were processed?"])
+        if question.startswith("How much"):
+            st.json({supplier: f"INR {value/100:,.2f}" for supplier, value in summary["approved_supplier_paise"].items()})
+        elif question.startswith("Which"):
+            st.json(summary["exception_counts"])
+        else:
+            st.metric("Processed invoices", summary["invoice_count"])
         frame = pd.DataFrame(map(display_row, records))
         st.dataframe(frame, hide_index=True, width="stretch")
         if not frame.empty:
@@ -199,6 +208,11 @@ def main():
         downloads[1].download_button("Excel report", excel_report(frame), "finpilot-report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         downloads[2].download_button("JSON report", json.dumps([{"summary": display_row(r), "checks": r["checks"]} for r in records]), "finpilot-report.json", "application/json")
         downloads[3].download_button("PDF report", pdf_report(records), "finpilot-report.pdf", "application/pdf")
+    elif page == "Evaluation centre":
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        st.caption("Synthetic fixture results from the recorded evaluation run.")
+        for name in ("synthetic-evaluation.json", "ocr-calibration.json"):
+            st.json(json.loads((docs / name).read_text()))
     elif page == "Knowledge base":
         policies = Knowledge(ws.path, ws.owner)
         if role == "administrator":

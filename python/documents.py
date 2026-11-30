@@ -14,7 +14,7 @@ from zipfile import BadZipFile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 from xlrd import XLRDError
 from intake_limits import bounded_rows, spreadsheets
 from PIL import Image
@@ -112,7 +112,7 @@ def field_value(key, raw):
 
 
 def document_lines(pages):
-    fields, evidence, items = {}, {}, []
+    fields, evidence, items, conflicts = {}, {}, [], []
     in_items = False
     for page_number, text, method in pages:
         for line in text.splitlines():
@@ -121,8 +121,17 @@ def document_lines(pages):
             for key, label in LABELS:
                 match = re.match(rf"^{re.escape(label)}\.?\s*(?:[:=]\s*|\s+)(.+)$", line, flags=re.I)
                 if match and (value := field_value(key, match[1])) is not None:
+                    if key in fields and fields[key] != value:
+                        conflicts.append(f"{key} differs across document passages.")
                     fields.setdefault(key, value)
                     evidence.setdefault(key, {"source": f"Page {page_number}", "method": method, "text": line})
+                    entry = evidence[key]
+                    entry.setdefault("verification", "Unverified extraction")
+                    if method == "OCR" and line in getattr(text, "scores", {}):
+                        score = text.scores[line]
+                        entry["ocr_score"] = min(entry.get("ocr_score", score), score)
+                        if key == "number" and score < OCR_REVIEW_THRESHOLD:
+                            conflicts.append(f"{key} OCR score below the invoice review threshold.")
                     found = True
                     break
             if found:
@@ -147,7 +156,7 @@ def document_lines(pages):
     text = "\n\n".join(page[1] for page in pages)
     if not fields.get("currency") and re.search(r"₹|\bINR\b|\bRs\.", text):
         fields["currency"] = "INR"
-    return {"fields": Fields(**fields).model_dump(), "evidence": evidence, "items": items, "text": text[:12000]}
+    return {"fields": Fields(**fields).model_dump(), "evidence": evidence, "items": items, "text": text[:12000], "conflicts": sorted(set(conflicts))}
 
 
 def _spreadsheet(rows, source):
@@ -187,13 +196,33 @@ def _spreadsheet(rows, source):
     return list(groups.values())
 
 
+OCR_REVIEW_THRESHOLD = 54
+
+
+class OCRText(str):
+    scores: dict[str, float]
+
+
 def _ocr(data):
     try:
-        result = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng"], input=data,
+        result = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "tsv"], input=data,
                                 capture_output=True, timeout=30, check=True)
     except FileNotFoundError as exc:
         raise ValueError("Install Tesseract to process scanned files.") from exc
-    return result.stdout.decode("utf-8", errors="replace")
+    words = {}
+    for row in csv.DictReader(io.StringIO(result.stdout.decode("utf-8", errors="replace")), delimiter="\t",
+                              quoting=csv.QUOTE_NONE):
+        if row["level"] == "5" and row["text"] and row["text"].strip():
+            key = tuple(row[k] for k in ("page_num","block_num","par_num","line_num"))
+            words.setdefault(key, []).append((row["text"].strip(), float(row["conf"])))
+    lines, scores = [], {}
+    for group in words.values():
+        line = " ".join(w for w, score in group)
+        lines.append(line)
+        scores[line] = min(scores.get(line, 100), min(score for w, score in group))
+    text = OCRText("\n".join(lines))
+    text.scores = scores
+    return text
 
 
 def _pdf(data):
@@ -322,6 +351,10 @@ def load_inputs(name, data):
     except (ValueError, OSError, IndexError, KeyError, Image.DecompressionBombError, csv.Error, subprocess.SubprocessError, RuntimeError, BadZipFile, XLRDError) as exc:
         results = [{"fields": {}, "evidence": {}, "items": [], "error": str(exc)[:220]}]
     elapsed = round((time.monotonic() - started) * 1000 / len(results))
+    for result in results:
+        for entry in result.get("evidence", {}).values():
+            entry["document"] = name
+            entry.setdefault("verification", "Unverified extraction")
     return [{**result, "filename": name, "format": suffix[1:].upper(), "read_ms": elapsed,
              "fingerprint": fingerprint if len(results) == 1 else f"{fingerprint}:{index}"}
             for index, result in enumerate(results)]
