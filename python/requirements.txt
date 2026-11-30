@@ -9,3 +9,4 @@ openpyxl>=3.1,<4
 xlrd>=2,<3
 reportlab>=4,<5
 pytest>=8,<10
+sqlite-vec==0.1.9

@@ -48,6 +48,7 @@ def database(path):
 
 
 from finance_tools import finance_summary
+from knowledge import Knowledge
 
 
 def display_row(r):
@@ -166,7 +167,7 @@ def main():
     ws = database(os.environ.get("FINPILOT_DB", "finpilot.sqlite3"))
     st.sidebar.title("FinPilot AI")
     st.sidebar.caption("Local Python / LangGraph edition")
-    page = st.sidebar.radio("Workspace", ["Overview", "Upload", "Invoice register", "Approval centre", "Activity", "Reports", "Configuration"])
+    page = st.sidebar.radio("Workspace", ["Overview", "Upload", "Invoice register", "Approval centre", "Activity", "Reports", "Knowledge base", "Configuration"])
     records = ws.records()
     st.title(page)
     if page == "Overview":
@@ -220,6 +221,24 @@ def main():
         downloads[1].download_button("Excel report", excel.getvalue(), "finpilot-report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         downloads[2].download_button("JSON report", json.dumps([{"summary": display_row(r), "checks": r["checks"]} for r in records]), "finpilot-report.json", "application/json")
         downloads[3].download_button("PDF report", pdf_report(records), "finpilot-report.pdf", "application/pdf")
+    elif page == "Knowledge base":
+        policies = Knowledge(ws.path, ws.owner)
+        if role == "administrator":
+            policy = st.file_uploader("Policy or reference document", type=["pdf", "txt", "md"])
+            if policy and st.button("Index policy"):
+                try:
+                    count = policies.ingest(role, policy.name, policy.getvalue())
+                    st.success(f"Indexed {count} passages.")
+                except (ValueError, RuntimeError) as exc:
+                    st.error(str(exc))
+        query = st.text_input("Search policy passages")
+        if query:
+            matches = policies.search(query)
+            if not matches:
+                st.info("No supporting passage found.")
+            for hit in matches:
+                st.caption(f"{hit['filename']} · page {hit['page']} · passage {hit['chunk']}")
+                st.text(hit["passage"])
     elif page == "Configuration":
         if role != "administrator":
             st.info("Configuration is available to administrators.")

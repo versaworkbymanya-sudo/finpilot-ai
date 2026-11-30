@@ -41,3 +41,7 @@ python/documents.py now constrains Ollama generation to a schema of requested mi
 ## Phase 4 finance tools
 
 python/finance_tools.py provides typed, scoped register lookup, optional model selection from an explicit candidate list and approved supplier expenditure in paise. Workflow nodes record lookup results and reject a complete PO match when receipt evidence is absent. Semantic PO suggestions require reviewer verification. Streamlit reports include exception counts. The full suite passed 17 tests and the focused permissions and missing-receipt regression passed again after a field rename. Cumulative receipt consumption remains outside the existing single-invoice matching calculation.
+
+## Phase 5 policy knowledge base
+
+python/knowledge.py uses overlapping chunks, deterministic 512-dimensional hashed term embeddings and sqlite-vec cosine search. Results include exact normalized passages, file, page and chunk. This lightweight index depends on vocabulary overlap and has no remote model dependency. Administrators can replace or remove documents. python/app.py adds ingestion and search and python/requirements.txt pins sqlite-vec. python/test_knowledge.py exercised ranking, citations, isolation, replacement, removal and unrelated queries. All 18 Python tests passed.
