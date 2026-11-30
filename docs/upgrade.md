@@ -33,3 +33,7 @@ Keep python/requirements.txt, python/.env.example, python/app.py, python/workflo
 ## Phase 2 supervisor
 
 The supervisor selects the next pending financial check, skips draft accounting when findings block it and routes failed extraction or exhausted transient retries to human review. Each monitored step records attempts, typed errors and elapsed time. Failed attempts discard partial mutations. The human interrupt and node name are retained for existing approval checkpoints. The suite passed 15 tests including injected transient failures, retry exhaustion and blocked accounting. Changed python/workflow.py and added python/test_supervisor.py.
+
+## Phase 3 model assistance
+
+python/documents.py now constrains Ollama generation to a schema of requested missing fields. The validator accepts a value with its verbatim enclosing passage, discards conflicting answers, and leaves deterministic fields untouched for human review. python/test_model.py covers unsupported values, conflicting candidates and unauthorized action keys. All 16 Python tests passed. A live CPU run of Ollama 0.40.19 and qwen2.5:0.5b returned FP-728 and its exact source passage while the stored number remained null. This single smoke test establishes connectivity and output handling only.
