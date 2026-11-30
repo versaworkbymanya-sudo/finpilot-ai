@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FinPilot AI | Connected workspace</title>
+<link rel="stylesheet" href="styles.css"><main class="pad"><a href="./">Browser demo</a><h1>Connected finance workspace</h1>
+<form id="signin"><label>Workspace token <input id="token" type="password" required autocomplete="off"></label> <button>Sign in</button></form>
+<p id="status" role="status"></p><section id="workspace" hidden><button id="logout">Sign out</button>
+<h2>Invoice upload</h2><form id="batch"><input id="files" type="file" multiple required accept=".pdf,.png,.jpg,.jpeg,.csv,.xlsx,.xls"><button>Process batch</button></form>
+<h2>Invoice register</h2><select id="register" aria-label="Invoice"></select><button id="refresh">Refresh</button>
+<details open><summary>Invoice checks and journal</summary><pre id="detail"></pre></details>
+<form id="edit"><h2>Accountant correction</h2><label>Fields (JSON)<br><textarea id="fields" rows="7" cols="50"></textarea></label><br><label>Line items (JSON)<br><textarea id="items" rows="3" cols="50"></textarea></label><br><label>Correction reason <input id="reason" required></label> <button>Save and recheck</button></form>
+<form id="review"><h2>Reviewer decision</h2><label>Decision <select id="action"><option>approve</option><option>correct</option><option>reject</option></select></label> <label>Review note <input id="note"></label> <button>Submit decision</button></form>
+<button id="journal">Download approved journal</button><h2>Finance reports</h2><div id="reports"></div></section></main><script type="module" src="backend.mjs"></script></html>

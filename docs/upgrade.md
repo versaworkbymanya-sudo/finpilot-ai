@@ -49,3 +49,7 @@ python/knowledge.py uses overlapping chunks, deterministic 512-dimensional hashe
 ## Phase 6 investigation and audit
 
 The supervisor now selects a dedicated investigation node for blocked records. Its case file includes failed checks, recommended follow-up, candidate duplicate and policy citations retrieved for that workspace. An additive invoice_audit table records the original extraction, detailed corrections, evidence and decisions in the same transaction as the invoice write. Existing records acquire history prospectively. Corrections preserve unchanged evidence and unrelated spreadsheet conflicts. Streamlit adds specialist runs, routes, case files, journals and audit views. Changed python/workflow.py and python/app.py, and added python/test_audit.py. All 19 Python tests passed.
+
+## Phase 7 authenticated backend
+
+python/api.py serves role- and workspace-scoped uploads, register, review, correction, audit, analytics and exports using the existing Workspace. python/reports.py shares serializers with Streamlit. dist/backend.html and dist/backend.mjs provide a same-origin token-authenticated interface linked from the project page. Tokens live in page memory. tests/backend-browser.cjs and python/test_api.py cover local integration. The full Python suite passed 20 tests. Actual Chromium with a running Uvicorn server processed a PDF and PNG batch, corrected DEMO-1002 to INR 29,500, approved, downloaded the journal and all four reports, reauthenticated after reload and found the persisted approval. The existing Sites deployment was not modified.

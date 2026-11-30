@@ -1,15 +1,12 @@
 """Streamlit interface for the local Python/LangGraph edition."""
 
 import hmac
-import io
 import json
 import os
 
 import pandas as pd
 import streamlit as st
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
-from reportlab.lib.styles import getSampleStyleSheet
-from xml.sax.saxutils import escape
+from reports import display_row, csv_bytes, pdf_report, excel_report
 
 from documents import Fields, Line, document_lines, load_inputs
 from workflow import DEFAULTS, EDIT_ROLE, REVIEW_ROLE, Workspace, export_journal
@@ -49,19 +46,6 @@ def database(path):
 
 from finance_tools import finance_summary
 from knowledge import Knowledge
-
-
-def display_row(r):
-    f = r["fields"]
-    return {"Invoice number": f.get("number"), "Supplier": f.get("vendor"),
-            "Invoice date": f.get("date"), "Currency": f.get("currency"), "Invoice total": f.get("total"),
-            "Status": r["status"], "Purchase order": r["po_status"], "Processing (ms)": r["duration"],
-            "Exception": " | ".join(c["name"] for c in r["checks"] if c["outcome"] in {"review", "fail"})}
-
-
-def csv_bytes(frame):
-    protect = lambda value: "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")) else value
-    return frame.map(protect).to_csv(index=False).encode("utf-8-sig")
 
 
 def invoice_panel(workspace, invoice, role):
@@ -126,20 +110,6 @@ def invoice_panel(workspace, invoice, role):
                             st.error(str(exc))
     with d:
         st.dataframe(pd.DataFrame(invoice["activity"]), hide_index=True, width="stretch")
-
-
-def pdf_report(records):
-    buf = io.BytesIO()
-    styles = getSampleStyleSheet()
-    story = [Paragraph("FinPilot AI – Accounts payable report", styles["Title"])]
-    for record in records:
-        row = display_row(record)
-        heading = " | ".join(str(row[key] or "—") for key in ["Invoice number", "Supplier", "Status"])
-        detail = f"Invoice total: {row['Invoice total']} {row['Currency'] or ''}  ·  PO: {row['Purchase order']}"
-        story += [Paragraph(escape(heading), styles["Heading3"]), Paragraph(escape(detail), styles["BodyText"]),
-                  Paragraph(escape(row["Exception"]), styles["BodyText"]), Spacer(1, 8)]
-    SimpleDocTemplate(buf).build(story)
-    return buf.getvalue()
 
 
 def valid_config(raw):
@@ -221,16 +191,9 @@ def main():
             totals = frame[frame["Currency"] == "INR"].groupby("Supplier", dropna=True)["Invoice total"].sum()
             if len(totals):
                 st.bar_chart(totals)
-        excel = io.BytesIO()
-        with pd.ExcelWriter(excel, engine="openpyxl") as writer:
-            frame.to_excel(writer, sheet_name="Invoices", index=False)
-            for row in writer.sheets["Invoices"].iter_rows():
-                for cell in row:
-                    if cell.data_type == "f":
-                        cell.data_type = "s"
         downloads = st.columns(4)
         downloads[0].download_button("CSV report", csv_bytes(frame), "finpilot-report.csv", "text/csv")
-        downloads[1].download_button("Excel report", excel.getvalue(), "finpilot-report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        downloads[1].download_button("Excel report", excel_report(frame), "finpilot-report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         downloads[2].download_button("JSON report", json.dumps([{"summary": display_row(r), "checks": r["checks"]} for r in records]), "finpilot-report.json", "application/json")
         downloads[3].download_button("PDF report", pdf_report(records), "finpilot-report.pdf", "application/pdf")
     elif page == "Knowledge base":

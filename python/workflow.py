@@ -456,7 +456,7 @@ class Workspace:
             self.connection.execute("INSERT INTO invoices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                                     (record["id"], self.owner, json.dumps(record)))
             self.connection.execute("INSERT INTO invoice_audit(owner,invoice_id,time,event,payload) VALUES(?,?,?,?,?)",
-                                    (self.owner, record["id"], now(), event, json.dumps(details or {})))
+                                    (self.owner, record["id"], now(), event, json.dumps({**(details or {}), "actor": getattr(self, "actor", self.owner)})))
             if content is not None:
                 self.connection.execute("INSERT OR REPLACE INTO source_documents VALUES (?,?)", (record["id"], content))
 
