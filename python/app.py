@@ -1,15 +1,13 @@
 """Streamlit interface for the local Python/LangGraph edition."""
 
 import hmac
-import io
+from pathlib import Path
 import json
 import os
 
 import pandas as pd
 import streamlit as st
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
-from reportlab.lib.styles import getSampleStyleSheet
-from xml.sax.saxutils import escape
+from reports import display_row, csv_bytes, pdf_report, excel_report
 
 from documents import Fields, Line, document_lines, load_inputs
 from workflow import DEFAULTS, EDIT_ROLE, REVIEW_ROLE, Workspace, export_journal
@@ -21,6 +19,9 @@ def access():
     roles = ["reviewer", "accountant", "administrator"]
     passwords = {role: os.environ.get("FINPILOT_" + role.upper() + "_PASSWORD") for role in roles}
     restricted = any(passwords.values())
+    if not restricted and os.environ.get("FINPILOT_LOCAL_DEMO") != "1":
+        st.error("Configure role passwords or explicitly enable FINPILOT_LOCAL_DEMO=1 for local fictional data.")
+        st.stop()
     if not restricted:
         st.sidebar.caption("Local demo. Use fictional data.")
         return "administrator"
@@ -47,17 +48,8 @@ def database(path):
     return Workspace(owner="finance-workspace", database=path)
 
 
-def display_row(r):
-    f = r["fields"]
-    return {"Invoice number": f.get("number"), "Supplier": f.get("vendor"),
-            "Invoice date": f.get("date"), "Currency": f.get("currency"), "Invoice total": f.get("total"),
-            "Status": r["status"], "Purchase order": r["po_status"], "Processing (ms)": r["duration"],
-            "Exception": " | ".join(c["name"] for c in r["checks"] if c["outcome"] in {"review", "fail"})}
-
-
-def csv_bytes(frame):
-    protect = lambda value: "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")) else value
-    return frame.map(protect).to_csv(index=False).encode("utf-8-sig")
+from finance_tools import finance_summary
+from knowledge import Knowledge
 
 
 def invoice_panel(workspace, invoice, role):
@@ -124,20 +116,6 @@ def invoice_panel(workspace, invoice, role):
         st.dataframe(pd.DataFrame(invoice["activity"]), hide_index=True, width="stretch")
 
 
-def pdf_report(records):
-    buf = io.BytesIO()
-    styles = getSampleStyleSheet()
-    story = [Paragraph("FinPilot AI – Accounts payable report", styles["Title"])]
-    for record in records:
-        row = display_row(record)
-        heading = " | ".join(str(row[key] or "—") for key in ["Invoice number", "Supplier", "Status"])
-        detail = f"Invoice total: {row['Invoice total']} {row['Currency'] or ''}  ·  PO: {row['Purchase order']}"
-        story += [Paragraph(escape(heading), styles["Heading3"]), Paragraph(escape(detail), styles["BodyText"]),
-                  Paragraph(escape(row["Exception"]), styles["BodyText"]), Spacer(1, 8)]
-    SimpleDocTemplate(buf).build(story)
-    return buf.getvalue()
-
-
 def valid_config(raw):
     cfg = json.loads(raw)
     for key in DEFAULTS:
@@ -163,7 +141,7 @@ def main():
     ws = database(os.environ.get("FINPILOT_DB", "finpilot.sqlite3"))
     st.sidebar.title("FinPilot AI")
     st.sidebar.caption("Local Python / LangGraph edition")
-    page = st.sidebar.radio("Workspace", ["Overview", "Upload", "Invoice register", "Approval centre", "Activity", "Reports", "Configuration"])
+    page = st.sidebar.radio("Workspace", ["Overview", "Upload", "Invoice register", "Approval centre", "Activity", "Agent control", "Supervisor activity", "Exception investigation", "Accounting drafts", "Audit centre", "Reports", "Knowledge base", "Evaluation centre", "Configuration"])
     records = ws.records()
     st.title(page)
     if page == "Overview":
@@ -194,28 +172,65 @@ def main():
             invoice_panel(ws, by_id[selection], role)
         else:
             st.info("There are no invoices in this view.")
+    elif page in {"Agent control", "Supervisor activity", "Exception investigation", "Accounting drafts", "Audit centre"}:
+        for r in reversed(records):
+            with st.expander(r["fields"].get("number") or r["filename"]):
+                if page == "Audit centre":
+                    st.json(ws.audit(r["id"]))
+                elif page == "Agent control":
+                    st.json({"runs": r.get("execution", []), "tools": r.get("tool_calls", []),
+                             "checks": r["checks"]})
+                else:
+                    key = {"Supervisor activity": "routes", "Exception investigation": "investigation",
+                           "Accounting drafts": "journal"}[page]
+                    st.json(r.get(key, []))
     elif page == "Activity":
         events = [{"Invoice": r["fields"].get("number") or r["filename"], **event} for r in records for event in r["activity"]]
         st.dataframe(pd.DataFrame(sorted(events, key=lambda row: row["time"], reverse=True)), hide_index=True, width="stretch")
     elif page == "Reports":
+        summary = finance_summary(records)
+        question = st.selectbox("Question about this workspace", ["How much approved spend does each supplier have?",
+                               "Which exceptions recur most often?", "How many invoices were processed?"])
+        if question.startswith("How much"):
+            st.json({supplier: f"INR {value/100:,.2f}" for supplier, value in summary["approved_supplier_paise"].items()})
+        elif question.startswith("Which"):
+            st.json(summary["exception_counts"])
+        else:
+            st.metric("Processed invoices", summary["invoice_count"])
         frame = pd.DataFrame(map(display_row, records))
         st.dataframe(frame, hide_index=True, width="stretch")
         if not frame.empty:
             totals = frame[frame["Currency"] == "INR"].groupby("Supplier", dropna=True)["Invoice total"].sum()
             if len(totals):
                 st.bar_chart(totals)
-        excel = io.BytesIO()
-        with pd.ExcelWriter(excel, engine="openpyxl") as writer:
-            frame.to_excel(writer, sheet_name="Invoices", index=False)
-            for row in writer.sheets["Invoices"].iter_rows():
-                for cell in row:
-                    if cell.data_type == "f":
-                        cell.data_type = "s"
         downloads = st.columns(4)
         downloads[0].download_button("CSV report", csv_bytes(frame), "finpilot-report.csv", "text/csv")
-        downloads[1].download_button("Excel report", excel.getvalue(), "finpilot-report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        downloads[1].download_button("Excel report", excel_report(frame), "finpilot-report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         downloads[2].download_button("JSON report", json.dumps([{"summary": display_row(r), "checks": r["checks"]} for r in records]), "finpilot-report.json", "application/json")
         downloads[3].download_button("PDF report", pdf_report(records), "finpilot-report.pdf", "application/pdf")
+    elif page == "Evaluation centre":
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        st.caption("Synthetic fixture results from the recorded evaluation run.")
+        for name in ("synthetic-evaluation.json", "ocr-calibration.json"):
+            st.json(json.loads((docs / name).read_text()))
+    elif page == "Knowledge base":
+        policies = Knowledge(ws.path, ws.owner)
+        if role == "administrator":
+            policy = st.file_uploader("Policy or reference document", type=["pdf", "txt", "md"])
+            if policy and st.button("Index policy"):
+                try:
+                    count = policies.ingest(role, policy.name, policy.getvalue())
+                    st.success(f"Indexed {count} passages.")
+                except (ValueError, RuntimeError) as exc:
+                    st.error(str(exc))
+        query = st.text_input("Search policy passages")
+        if query:
+            matches = policies.search(query)
+            if not matches:
+                st.info("No supporting passage found.")
+            for hit in matches:
+                st.caption(f"{hit['filename']} · page {hit['page']} · passage {hit['chunk']}")
+                st.text(hit["passage"])
     elif page == "Configuration":
         if role != "administrator":
             st.info("Configuration is available to administrators.")

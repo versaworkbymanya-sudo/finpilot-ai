@@ -1,0 +1,34 @@
+{
+  "scope": "Synthetic only. Structured-field score excludes OCR.",
+  "counts": {
+    "duplicate_tp": 15,
+    "duplicate_fp": 0,
+    "duplicate_fn": 0,
+    "routing_correct": 82,
+    "routing_count": 82,
+    "structured_fields_correct": 492,
+    "structured_fields_count": 492,
+    "journal_correct": 37,
+    "journal_count": 37,
+    "attempts": 492,
+    "retries": 0,
+    "controlled_po_correct": 4,
+    "controlled_po_count": 4,
+    "controlled_gst_correct": 4,
+    "controlled_gst_count": 4,
+    "retrieval_top1_correct": 3,
+    "retrieval_top1_count": 3,
+    "retrieval_abstention_correct": 1,
+    "retrieval_abstention_count": 1
+  },
+  "median_step_ms": {
+    "document": 0.0,
+    "validation": 0.0,
+    "duplicates": 1.0,
+    "purchase_order": 0.0,
+    "gst": 0.0,
+    "accounting": 0,
+    "investigation": 1
+  },
+  "human_correction_rate": "Unmeasured in real use. The scripted browser trial corrects one of two uploads."
+}

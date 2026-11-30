@@ -1,5 +1,7 @@
 """Seven LangGraph nodes, a persisted human interrupt, and an invoice repository."""
 
+from copy import deepcopy
+import hashlib
 import json
 import os
 import re
@@ -19,6 +21,8 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from documents import normal
+from knowledge import Knowledge
+from finance_tools import Lookup, lookup, suggest_choice
 
 DEFAULTS = json.loads(Path(__file__).with_name("defaults.json").read_text())
 GSTIN = re.compile(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]")
@@ -32,10 +36,13 @@ class State(TypedDict, total=False):
     source: dict[str, Any]
     config: dict[str, Any]
     record: dict[str, Any]
+    completed: list[str]
+    next_step: str
 
 
 class RunContext(TypedDict):
     history: list[dict[str, Any]]
+    policies: Knowledge
 
 
 def now():
@@ -77,7 +84,7 @@ def document(state):
     else:
         check(record, "Document intelligence", "Extraction", "pass", "Extracted structured data and source references.")
         for conflict in sorted(set(source.get("conflicts", []))):
-            check(record, "Document intelligence", "Spreadsheet consistency", "review", conflict)
+            check(record, "Document intelligence", "Source consistency", "review", conflict)
     log_checks(record, "Document intelligence", 0)
     if source.get("model_trace"):
         activity(record, "Document intelligence", "Completed", source["model_trace"])
@@ -162,7 +169,7 @@ def duplicates(state, runtime: Runtime[RunContext]):
 def purchase_order(state):
     r, cfg = state["record"], state["config"]
     index, agent, f = len(r["checks"]), "PO matching", r["fields"]
-    orders = [order for order in cfg["orders"] if f.get("po") and normal(order["number"]) == normal(f["po"])]
+    orders = lookup(r, cfg, agent, Lookup(registry="orders", key=f["po"])).matches if f.get("po") else []
     if not f.get("po"):
         r["po_status"] = "Unavailable"
         check(r, agent, "Purchase order", "n/a", "No order number. The demo allows non-PO invoices.")
@@ -176,10 +183,16 @@ def purchase_order(state):
         for line in r["items"]:
             match = next((x for x in available if normal(x["description"]) == normal(line["description"])), None)
             if not match:
+                candidate = suggest_choice("Find a possible PO description", line["description"],
+                                           [entry["description"] for entry in available])
+                if candidate:
+                    problems.append(f"verify proposed PO item {candidate} against invoice {line['description']}")
                 problems.append(f"unmatched item {line['description']}")
                 continue
             available.remove(match)
             receipt = match.get("received")
+            if receipt is None:
+                problems.append(f"receipt quantity unavailable for {line['description']}")
             if line["quantity"] > match["quantity"] or (receipt is not None and line["quantity"] > receipt):
                 problems.append(f"quantity discrepancy for {line['description']}")
             if abs(minor(line["unit_price"]) - minor(match["unitPrice"])) > minor(cfg["poTolerance"]):
@@ -207,7 +220,8 @@ def gst(state):
         check(r, agent, "GSTIN format", "fail", "A GSTIN does not match the demonstration format.")
     if sum(present_taxes) and (not vendor_gstin or not buyer_gstin or not re.fullmatch(r"\d{2}", f.get("place") or "")):
         check(r, agent, "Supply information", "review", "Confirm supplier and buyer GSTIN and place of supply.")
-    vendor = next((row for row in cfg["vendors"] if normal(row["name"]) == normal(f.get("vendor"))), None)
+    vendors = lookup(r, cfg, agent, Lookup(registry="vendors", key=f["vendor"])).matches if f.get("vendor") else []
+    vendor = next(iter(vendors), None)
     if vendor and vendor_gstin and vendor.get("gstin") and vendor["gstin"] != vendor_gstin:
         check(r, agent, "Vendor GSTIN", "review", "Supplier GSTIN differs from the vendor master.")
     if f.get("date") and f["date"] < cfg["effectiveDate"]:
@@ -230,10 +244,17 @@ def accounting(state):
     r, cfg = state["record"], state["config"]
     index, agent, f = len(r["checks"]), "Accounting", r["fields"]
     accounts = cfg["accounts"]
-    vendor = next((item for item in cfg["vendors"] if normal(item["name"]) == normal(f["vendor"])), {})
+    vendor = next(iter(lookup(r, cfg, agent, Lookup(registry="vendors", key=f["vendor"])).matches), {})
     asset = any(re.search(r"\b(laptop|machinery|equipment|server)\b", item["description"], re.I) for item in r["items"])
+    default_key = "asset" if asset else "expense"
+    default_account = lookup(r, cfg, agent, Lookup(registry="accounts", key=default_key)).matches[0]["account"]
+    if not asset and not vendor:
+        choice = suggest_choice("Suggest an expense or asset account", str([i["description"] for i in r["items"]]),
+                                [accounts["asset"], accounts["expense"]])
+        if choice:
+            r["suggested_account"] = {"account": choice, "verification": "Reviewer must verify classification"}
     base = minor(f.get("taxable")) + minor(f.get("charges"))
-    lines = [(accounts["asset"] if asset else vendor.get("account", accounts["expense"]), base, 0)]
+    lines = [(default_account if asset else vendor.get("account", default_account), base, 0)]
     for key in ("cgst", "sgst", "igst"):
         if f.get(key):
             lines.append((accounts[key], minor(f[key]), 0))
@@ -248,6 +269,28 @@ def accounting(state):
         r["classification"] = "Equipment keyword match" if asset else "Vendor master account" if vendor else "Default operating expense"
     log_checks(r, agent, index)
     return {"record": r}
+
+
+def investigate(state, runtime: Runtime[RunContext]):
+    record = state["record"]
+    actions = {"Invoice validation": "Compare the cited source amounts, dates and invoice lines.",
+               "Duplicate detection": "Compare both original invoices before accepting or rejecting.",
+               "PO matching": "Obtain the order and receipt and reconcile the cited line.",
+               "GST checks": "Verify supply information and the configured tax calculation.",
+               "Document intelligence": "Review the original document and conflicting or unreadable fields."}
+    findings = []
+    for row in record["checks"]:
+        if row["outcome"] not in {"review", "fail"}:
+            continue
+        query = row["agent"] + " " + row["name"]
+        references = runtime.context["policies"].search(query)
+        findings.append({"issue": row["name"], "cause": row["reason"],
+                         "action": actions.get(row["agent"], "Inspect the failed step and supporting evidence."),
+                         "policy_references": references, "related_invoice": record.get("duplicate"),
+                         "requires_human": True})
+    record["investigation"] = findings
+    activity(record, "Exception investigation", "Escalated", f"{len(findings)} finding(s) require human review.")
+    return {"record": record}
 
 
 def reporting(state):
@@ -267,7 +310,7 @@ def human(state):
     role, action, note = decision["role"], decision["action"], decision["note"]
     enforce_review(r, role, action, note)
     r["status"] = {"approve": "Approved", "reject": "Rejected", "correct": "Correction requested"}[action]
-    r["decision"] = {"role": role, "action": action, "note": note, "time": now()}
+    r["decision"] = {"role": role, "action": action, "note": note, "actor": decision.get("actor", role), "time": now()}
     r["updated"] = now()
     activity(r, role, r["status"], note or "Balanced journal approved for export.")
     return {"record": r}
@@ -287,20 +330,70 @@ def enforce_review(record, role, action, note):
         raise ValueError("Add a reason for rejection or correction.")
 
 
+def supervise(state):
+    record = state["record"]
+    done = state.get("completed", [])
+    if "investigation" in done:
+        target, reason = "reporting", "Investigation complete. Request human review."
+    elif record["status"] == "Failed":
+        target, reason = "investigation", "Processing failed. Escalate for human review."
+    else:
+        target = next((step for step in ("validation", "duplicates", "purchase_order", "gst")
+                       if step not in done), None)
+        if target:
+            reason = f"Document available. Required check {target} is pending."
+        elif blocked(record):
+            target, reason = "investigation", "Unresolved checks require human review."
+        elif "accounting" not in done:
+            target, reason = "accounting", "Checks resolved. Prepare a balanced draft."
+        else:
+            target, reason = "reporting", "Draft calculation complete. Request human review."
+    record.setdefault("routes", []).append({"time": now(), "target": target, "reason": reason})
+    return {"record": record, "next_step": target}
+
+
+def monitored(name, function):
+    def run(state, runtime: Runtime[RunContext]):
+        attempts = []
+        for attempt in range(1, 4):
+            start = time.monotonic()
+            # Discard partial mutations when an attempt fails.
+            working = dict(state, record=deepcopy(state.get("record", {})))
+            try:
+                result = function(working, runtime) if name in {"duplicates", "investigation"} else function(working)
+                record = result["record"]
+                error = None
+            except (TimeoutError, ConnectionError) as exc:
+                record = working["record"] if "record" in state else document(state)["record"]
+                error = type(exc).__name__
+            attempts.append({"step": name, "attempt": attempt, "error": error,
+                             "duration_ms": round(1000 * (time.monotonic() - start)), "time": now()})
+            if error is None:
+                break
+        if error:
+            record = deepcopy(state["record"]) if "record" in state else document(state)["record"]
+            record.update(status="Failed", journal=[])
+            check(record, name, "Tool unavailable", "fail", f"{name} failed after three attempts.")
+        record.setdefault("execution", []).extend(attempts)
+        return {"record": record, "completed": [*state.get("completed", []), name]}
+    return run
+
+
 def make_workflow(checkpointer):
     graph = StateGraph(State, context_schema=RunContext)
-    for name, node in {"document": document, "validation": validation, "duplicates": duplicates,
-                       "purchase_order": purchase_order, "gst": gst, "accounting": accounting,
-                       "reporting": reporting, "human": human}.items():
-        graph.add_node(name, node)
+    nodes = {"document": document, "validation": validation, "duplicates": duplicates,
+             "purchase_order": purchase_order, "gst": gst, "accounting": accounting, "investigation": investigate}
+    for name, node in nodes.items():
+        graph.add_node(name, monitored(name, node))
+        graph.add_edge(name, "supervisor")
+    graph.add_node("supervisor", supervise)
+    graph.add_node("reporting", reporting)
+    graph.add_node("human", human)
     graph.add_edge(START, "document")
-    graph.add_conditional_edges("document", lambda state: "reporting" if state["record"]["status"] == "Failed" else "validation",
-                                ["reporting", "validation"])
-    for a, b in [("validation", "duplicates"), ("duplicates", "purchase_order"), ("purchase_order", "gst"),
-                 ("accounting", "reporting"), ("reporting", "human"), ("human", END)]:
-        graph.add_edge(a, b)
-    graph.add_conditional_edges("gst", lambda state: "reporting" if blocked(state["record"]) else "accounting",
-                                ["reporting", "accounting"])
+    graph.add_conditional_edges("supervisor", lambda state: state["next_step"],
+                                [*list(nodes)[1:], "reporting"])
+    graph.add_edge("reporting", "human")
+    graph.add_edge("human", END)
     return graph.compile(checkpointer=checkpointer)
 
 
@@ -313,7 +406,13 @@ class Workspace:
         self.connection.execute("CREATE TABLE IF NOT EXISTS invoices (id TEXT PRIMARY KEY, owner TEXT, data TEXT)")
         self.connection.execute("CREATE TABLE IF NOT EXISTS config (owner TEXT PRIMARY KEY, data TEXT)")
         self.connection.execute("CREATE TABLE IF NOT EXISTS source_documents (invoice_id TEXT PRIMARY KEY, data BLOB)")
+        self.connection.execute("CREATE TABLE IF NOT EXISTS invoice_files (digest TEXT PRIMARY KEY, data BLOB NOT NULL)")
+        self.connection.execute("CREATE TABLE IF NOT EXISTS file_refs (invoice_id TEXT PRIMARY KEY, digest TEXT NOT NULL)")
+        self.connection.execute("""CREATE TABLE IF NOT EXISTS invoice_audit
+            (seq INTEGER PRIMARY KEY, owner TEXT, invoice_id TEXT, time TEXT, event TEXT, payload TEXT)""")
+        self.connection.execute("CREATE INDEX IF NOT EXISTS audit_by_invoice ON invoice_audit(owner,invoice_id,seq)")
         self.connection.commit()
+        self.policies = Knowledge(self.path, self.owner)
         self.checkpoint = SqliteSaver(self.connection)
         self.graph = make_workflow(self.checkpoint)
 
@@ -347,57 +446,91 @@ class Workspace:
     def original(self, record_id):
         self.get(record_id)
         row = self.connection.execute("SELECT data FROM source_documents WHERE invoice_id=?", (record_id,)).fetchone()
+        if row:
+            return row[0]
+        row = self.connection.execute("SELECT data FROM invoice_files JOIN file_refs USING(digest) WHERE invoice_id=?",
+                                      (record_id,)).fetchone()
         return row[0] if row else None
 
-    def _save(self, record, content=None):
+    def audit(self, record_id):
+        self.get(record_id)
+        return [{"time": t, "event": event, **json.loads(payload)} for t, event, payload in
+                self.connection.execute("SELECT time,event,payload FROM invoice_audit WHERE owner=? AND invoice_id=? ORDER BY seq",
+                                        (self.owner, record_id))]
+
+    def _save(self, record, content=None, event="processed", details=None):
         with self.connection:
             self.connection.execute("INSERT INTO invoices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                                     (record["id"], self.owner, json.dumps(record)))
+            self.connection.execute("INSERT INTO invoice_audit(owner,invoice_id,time,event,payload) VALUES(?,?,?,?,?)",
+                                    (self.owner, record["id"], now(), event, json.dumps({"actor": getattr(self, "actor", self.owner), **(details or {})})))
             if content is not None:
-                self.connection.execute("INSERT OR REPLACE INTO source_documents VALUES (?,?)", (record["id"], content))
+                digest = hashlib.sha256(content).hexdigest()
+                self.connection.execute("INSERT OR IGNORE INTO invoice_files VALUES(?,?)", (digest, content))
+                self.connection.execute("INSERT OR REPLACE INTO file_refs VALUES(?,?)", (record["id"], digest))
 
     @staticmethod
     def _opts(record):
         return {"configurable": {"thread_id": record["thread"]}}
 
-    def process(self, source, old=None, content=None):
+    def process(self, source, old=None, content=None, audit_details=None):
         with LOCK:
             source = {**source, "id": old["id"] if old else uuid.uuid4().hex, "thread": uuid.uuid4().hex}
             source["threads"] = [*(old.get("threads", []) if old else []), source["thread"]]
             start = time.monotonic()
             history = [{key: record[key] for key in ("id", "fields", "status", "fingerprint") if key in record}
                        for record in self.records()]
-            result = self.graph.invoke({"source": source, "config": self.config()}, self._opts(source), context={"history": history})
+            result = self.graph.invoke({"source": source, "config": self.config()}, self._opts(source), context={"history": history, "policies": self.policies})
             record = result["record"]
             record["duration"] = source.get("read_ms", 0) + round((time.monotonic() - start) * 1000)
-            self._save(record, content)
+            self._save(record, content, "corrected" if old else "extracted", audit_details or {"fields": record["fields"], "items": record["items"], "evidence": record["evidence"]})
             return record
+
+    def _recover_decision(self, record):
+        snapshot = self.graph.get_state(self._opts(record))
+        saved = snapshot.values.get("record", {}) if snapshot.values else {}
+        decision = saved.get("decision")
+        if not decision or decision == record.get("decision") or saved["updated"] < record["updated"]:
+            return record
+        recovered = {**saved, "duration": record["duration"]}
+        self._save(recovered, event=decision["action"], details={**decision, "recovered": True})
+        return recovered
 
     def decide(self, record_id, role, action, note):
         with LOCK:
-            r = self.get(record_id)
+            r = self._recover_decision(self.get(record_id))
             enforce_review(r, role, action, note)
             options = self._opts(r)
-            result = self.graph.invoke(Command(resume={"role": role, "action": action, "note": note}), options)
+            result = self.graph.invoke(Command(resume={"role": role, "action": action, "note": note, "actor": getattr(self, "actor", role)}), options)
             updated = {**result["record"], "duration": r["duration"]}
             if action == "correct":
                 self.graph.update_state(options, {"record": updated}, as_node="reporting")
-            self._save(updated)
+            self._save(updated, event=action, details=updated["decision"])
             return updated
 
-    def correct(self, record_id, role, fields, items):
+    def correct(self, record_id, role, fields, items, reason="Manual invoice review"):
         if role not in EDIT_ROLE:
             raise PermissionError("This role cannot correct invoice fields.")
         with LOCK:
-            old = self.get(record_id)
+            old = self._recover_decision(self.get(record_id))
             if old["status"] in {"Approved", "Rejected"}:
                 raise ValueError("The invoice has reached a final decision.")
             source = {key: old.get(key) for key in ("filename", "format", "fingerprint", "text")}
-            evidence = {key: {"source": "Manual review", "method": "Corrected", "text": str(value)}
-                        for key, value in fields.items() if value is not None}
-            source.update(fields=fields, items=items, evidence=evidence, activity=list(old["activity"]))
+            changed = {key: {"before": old["fields"].get(key), "after": fields.get(key)}
+                       for key in old["fields"].keys() | fields.keys() if old["fields"].get(key) != fields.get(key)}
+            evidence = dict(old.get("evidence", {}))
+            for key in changed:
+                evidence[key] = {"source": "Manual review", "method": "Corrected", "text": str(fields.get(key))}
+            conflicts = [issue for issue in old.get("conflicts", [])
+                         if not any(issue.startswith((key + " differs", key + " OCR score")) for key in changed)
+                         and not (items != old["items"] and issue.startswith("Line item at "))]
+            source.update(fields=fields, items=items, evidence=evidence, conflicts=conflicts,
+                          activity=list(old["activity"]))
             activity(source, role, "Completed", "Updated invoice fields and restarted checks.")
-            return self.process(source, old)
+            details = {"role": role, "reason": reason, "changes": changed,
+                       "previous_items": old["items"], "corrected_items": items,
+                       "previous_evidence": old.get("evidence", {})}
+            return self.process(source, old, audit_details=details)
 
     def purge_expired(self):
         cutoff = (datetime.now(timezone.utc) - timedelta(days=self.config()["retention"])).isoformat()
@@ -410,7 +543,10 @@ class Workspace:
                 for thread in record.get("threads", [record["thread"]]):
                     self.checkpoint.delete_thread(thread)
                 with self.connection:
+                    self.connection.execute("DELETE FROM file_refs WHERE invoice_id=?", (record_id,))
+                    self.connection.execute("DELETE FROM invoice_files WHERE NOT EXISTS (SELECT 1 FROM file_refs WHERE file_refs.digest=invoice_files.digest)")
                     self.connection.execute("DELETE FROM source_documents WHERE invoice_id=?", (record_id,))
+                    self.connection.execute("DELETE FROM invoice_audit WHERE owner=? AND invoice_id=?", (self.owner, record_id))
                     self.connection.execute("DELETE FROM invoices WHERE id=?", (record_id,))
 
 

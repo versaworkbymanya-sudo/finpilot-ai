@@ -100,6 +100,7 @@ def test_bad_file_does_not_block_next_file(workspace):
 
 
 def test_streamlit_screens(monkeypatch, tmp_path):
+    monkeypatch.setenv("FINPILOT_LOCAL_DEMO", "1")
     monkeypatch.setenv("FINPILOT_DB", str(tmp_path / "ui.sqlite3"))
     for role in ("REVIEWER", "ACCOUNTANT", "ADMINISTRATOR"):
         monkeypatch.delenv("FINPILOT_" + role + "_PASSWORD", raising=False)
