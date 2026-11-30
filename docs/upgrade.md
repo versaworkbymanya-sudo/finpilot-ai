@@ -1,0 +1,31 @@
+# FinPilot AI upgrade audit and verification log
+
+Baseline commit `3fe75b69e32836b351d5463cf48cfd3e08030c65`. Work on `upgrade/agentic-finpilot`. The existing public site uses dist/ and browser storage. The Python edition uses Streamlit, SQLite and LangGraph with a persisted human interrupt.
+
+## Phase 1 architecture review
+
+| Area | Existing evidence | Gap or risk |
+|---|---|---|
+| Document intake | PDF.js and Tesseract.js in the browser. Python uses PyMuPDF, Tesseract, Pillow, pandas and xlrd. Grouped spreadsheet records and source references exist. | Layout-dependent line recognition. Repeated conflicting PDF fields silently keep the first. No calibrated field confidence. |
+| Validation and duplication | Required fields, dates, amounts, line arithmetic, fingerprints, normalized identities and similar-number checks. | Duplicate decision records only the first match. Spreadsheet row identity includes a positional index. |
+| PO and GST | Vendor, unit price, quantities, available receipts, configured rates, GSTIN format and tax split. | Exact descriptions. Receipt quantities can be reused across invoices. Some missing receipt data can still yield a match. Reference policies absent. |
+| Accounting and reporting | Minor-unit balancing, account map, equipment keywords, reviewer-only approval, CSV journal and four report formats. | One classification for an entire invoice. No evidence-based model-assisted classification or natural-language record queries. |
+| Workflow and audit | Seven processing nodes, conditional skip of accounting, checkpointed human review, correction and retention purge. | No supervisor or dedicated investigation. Correction discards unchanged field provenance and conflicts. Process-level lock and separate checkpoint/business commits limit crash and multi-process guarantees. |
+| Access and uploads | Python roles, parameterized SQL, spreadsheet export escaping, 20 MB upload limit, 30-page PDF limit, timed OCR. | Unconfigured Streamlit grants administrator. Shared role passwords lack user attribution. Workbook expansion and image decode require resource bounds. |
+| Interface | Static dashboard, upload, register, reviews, activity, drafts, reports, settings, architecture and evaluation pages. Streamlit exposes a similar local workflow. | No authenticated backend connection in public demo, knowledge or policy administration, per-tool inspection, supervisor or dedicated audit views. |
+| Operations | Fixtures, labelled synthetic data and README installation instructions exist. | No hosted backend, CI workflow at baseline, evaluated real-world corpus or live model evidence in existing tests. |
+
+### Change map and phase gates
+
+1. Record baseline here. Existing tests only. Node passed 7/7. Python passed 12/12 in 7.60 s, including real English OCR of the synthetic fixtures, checkpoint restart, correction to 29500, role checks and Streamlit screen rendering. The tests assert 110 synthetic cases (28 development and 82 evaluation), 20 duplicate flags and 50 balanced drafts. These observations apply to this checkout.
+2. Extend python/workflow.py with supervisor routing, failure handling and recovery tests. Retain existing node names for interrupted reviews.
+3. Extend python/documents.py and test structured grounded model suggestions, rejection and unavailability. Verify a running model separately.
+4. Reuse workflow functions in typed finance tools. Extend PO, accounting, analysis and evidence tests rather than cloning the rules.
+5. Add a policy ingestion/retrieval module and administrator interface. Test source anchors, isolation and irrelevant queries.
+6. Extend Workspace with additive database migrations, correction history, policy-backed investigations and audit views. Exercise old databases.
+7. Add an authenticated ASGI API and an optional backend mode in dist/, preserving the browser-only demo. Test the actual HTTP workflow.
+8. Bound file processing, credentials, RPC permissions, retention and request volume. Test denial paths.
+9. Extend tests and evaluation documentation with the synthetic benchmarks and explicit denominators.
+10. Update README, diagrams, configuration, database/API/deployment documentation and a reproducible demo. Verify installation and a deployment smoke test.
+
+Keep python/requirements.txt, python/.env.example, python/app.py, python/workflow.py, python/documents.py and dist/app.mjs as integration points. Add narrow modules and tests for tools, retrieval, migrations and API when needed. Baseline dependencies are listed in python/requirements.txt, plus Node and system English Tesseract. Later phases require a supported local model runtime, embedding/vector search and an ASGI API server with multipart support. The original dataset, vendor assets and walkthrough remain available.
