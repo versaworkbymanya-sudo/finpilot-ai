@@ -45,3 +45,7 @@ python/finance_tools.py provides typed, scoped register lookup, optional model s
 ## Phase 5 policy knowledge base
 
 python/knowledge.py uses overlapping chunks, deterministic 512-dimensional hashed term embeddings and sqlite-vec cosine search. Results include exact normalized passages, file, page and chunk. This lightweight index depends on vocabulary overlap and has no remote model dependency. Administrators can replace or remove documents. python/app.py adds ingestion and search and python/requirements.txt pins sqlite-vec. python/test_knowledge.py exercised ranking, citations, isolation, replacement, removal and unrelated queries. All 18 Python tests passed.
+
+## Phase 6 investigation and audit
+
+The supervisor now selects a dedicated investigation node for blocked records. Its case file includes failed checks, recommended follow-up, candidate duplicate and policy citations retrieved for that workspace. An additive invoice_audit table records the original extraction, detailed corrections, evidence and decisions in the same transaction as the invoice write. Existing records acquire history prospectively. Corrections preserve unchanged evidence and unrelated spreadsheet conflicts. Streamlit adds specialist runs, routes, case files, journals and audit views. Changed python/workflow.py and python/app.py, and added python/test_audit.py. All 19 Python tests passed.

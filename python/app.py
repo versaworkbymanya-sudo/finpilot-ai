@@ -167,7 +167,7 @@ def main():
     ws = database(os.environ.get("FINPILOT_DB", "finpilot.sqlite3"))
     st.sidebar.title("FinPilot AI")
     st.sidebar.caption("Local Python / LangGraph edition")
-    page = st.sidebar.radio("Workspace", ["Overview", "Upload", "Invoice register", "Approval centre", "Activity", "Reports", "Knowledge base", "Configuration"])
+    page = st.sidebar.radio("Workspace", ["Overview", "Upload", "Invoice register", "Approval centre", "Activity", "Agent control", "Supervisor activity", "Exception investigation", "Accounting drafts", "Audit centre", "Reports", "Knowledge base", "Configuration"])
     records = ws.records()
     st.title(page)
     if page == "Overview":
@@ -198,6 +198,18 @@ def main():
             invoice_panel(ws, by_id[selection], role)
         else:
             st.info("There are no invoices in this view.")
+    elif page in {"Agent control", "Supervisor activity", "Exception investigation", "Accounting drafts", "Audit centre"}:
+        for r in reversed(records):
+            with st.expander(r["fields"].get("number") or r["filename"]):
+                if page == "Audit centre":
+                    st.json(ws.audit(r["id"]))
+                elif page == "Agent control":
+                    st.json({"runs": r.get("execution", []), "tools": r.get("tool_calls", []),
+                             "checks": r["checks"]})
+                else:
+                    key = {"Supervisor activity": "routes", "Exception investigation": "investigation",
+                           "Accounting drafts": "journal"}[page]
+                    st.json(r.get(key, []))
     elif page == "Activity":
         events = [{"Invoice": r["fields"].get("number") or r["filename"], **event} for r in records for event in r["activity"]]
         st.dataframe(pd.DataFrame(sorted(events, key=lambda row: row["time"], reverse=True)), hide_index=True, width="stretch")

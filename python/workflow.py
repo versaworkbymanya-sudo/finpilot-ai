@@ -20,6 +20,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from documents import normal
+from knowledge import Knowledge
 from finance_tools import Lookup, lookup, suggest_choice
 
 DEFAULTS = json.loads(Path(__file__).with_name("defaults.json").read_text())
@@ -40,6 +41,7 @@ class State(TypedDict, total=False):
 
 class RunContext(TypedDict):
     history: list[dict[str, Any]]
+    policies: Knowledge
 
 
 def now():
@@ -268,6 +270,28 @@ def accounting(state):
     return {"record": r}
 
 
+def investigate(state, runtime: Runtime[RunContext]):
+    record = state["record"]
+    actions = {"Invoice validation": "Compare the cited source amounts, dates and invoice lines.",
+               "Duplicate detection": "Compare both original invoices before accepting or rejecting.",
+               "PO matching": "Obtain the order and receipt and reconcile the cited line.",
+               "GST checks": "Verify supply information and the configured tax calculation.",
+               "Document intelligence": "Review the original document and conflicting or unreadable fields."}
+    findings = []
+    for row in record["checks"]:
+        if row["outcome"] not in {"review", "fail"}:
+            continue
+        query = row["agent"] + " " + row["name"]
+        references = runtime.context["policies"].search(query)
+        findings.append({"issue": row["name"], "cause": row["reason"],
+                         "action": actions.get(row["agent"], "Inspect the failed step and supporting evidence."),
+                         "policy_references": references, "related_invoice": record.get("duplicate"),
+                         "requires_human": True})
+    record["investigation"] = findings
+    activity(record, "Exception investigation", "Escalated", f"{len(findings)} finding(s) require human review.")
+    return {"record": record}
+
+
 def reporting(state):
     r = state["record"]
     if r["status"] != "Failed":
@@ -308,15 +332,17 @@ def enforce_review(record, role, action, note):
 def supervise(state):
     record = state["record"]
     done = state.get("completed", [])
-    if record["status"] == "Failed":
-        target, reason = "reporting", "Processing failed. Escalate for human review."
+    if "investigation" in done:
+        target, reason = "reporting", "Investigation complete. Request human review."
+    elif record["status"] == "Failed":
+        target, reason = "investigation", "Processing failed. Escalate for human review."
     else:
         target = next((step for step in ("validation", "duplicates", "purchase_order", "gst")
                        if step not in done), None)
         if target:
             reason = f"Document available. Required check {target} is pending."
         elif blocked(record):
-            target, reason = "reporting", "Unresolved checks require human review."
+            target, reason = "investigation", "Unresolved checks require human review."
         elif "accounting" not in done:
             target, reason = "accounting", "Checks resolved. Prepare a balanced draft."
         else:
@@ -333,7 +359,7 @@ def monitored(name, function):
             # Discard partial mutations when an attempt fails.
             working = dict(state, record=deepcopy(state.get("record", {})))
             try:
-                result = function(working, runtime) if name == "duplicates" else function(working)
+                result = function(working, runtime) if name in {"duplicates", "investigation"} else function(working)
                 record = result["record"]
                 error = None
             except (TimeoutError, ConnectionError) as exc:
@@ -355,7 +381,7 @@ def monitored(name, function):
 def make_workflow(checkpointer):
     graph = StateGraph(State, context_schema=RunContext)
     nodes = {"document": document, "validation": validation, "duplicates": duplicates,
-             "purchase_order": purchase_order, "gst": gst, "accounting": accounting}
+             "purchase_order": purchase_order, "gst": gst, "accounting": accounting, "investigation": investigate}
     for name, node in nodes.items():
         graph.add_node(name, monitored(name, node))
         graph.add_edge(name, "supervisor")
@@ -379,7 +405,11 @@ class Workspace:
         self.connection.execute("CREATE TABLE IF NOT EXISTS invoices (id TEXT PRIMARY KEY, owner TEXT, data TEXT)")
         self.connection.execute("CREATE TABLE IF NOT EXISTS config (owner TEXT PRIMARY KEY, data TEXT)")
         self.connection.execute("CREATE TABLE IF NOT EXISTS source_documents (invoice_id TEXT PRIMARY KEY, data BLOB)")
+        self.connection.execute("""CREATE TABLE IF NOT EXISTS invoice_audit
+            (seq INTEGER PRIMARY KEY, owner TEXT, invoice_id TEXT, time TEXT, event TEXT, payload TEXT)""")
+        self.connection.execute("CREATE INDEX IF NOT EXISTS audit_by_invoice ON invoice_audit(owner,invoice_id,seq)")
         self.connection.commit()
+        self.policies = Knowledge(self.path, self.owner)
         self.checkpoint = SqliteSaver(self.connection)
         self.graph = make_workflow(self.checkpoint)
 
@@ -415,10 +445,18 @@ class Workspace:
         row = self.connection.execute("SELECT data FROM source_documents WHERE invoice_id=?", (record_id,)).fetchone()
         return row[0] if row else None
 
-    def _save(self, record, content=None):
+    def audit(self, record_id):
+        self.get(record_id)
+        return [{"time": t, "event": event, **json.loads(payload)} for t, event, payload in
+                self.connection.execute("SELECT time,event,payload FROM invoice_audit WHERE owner=? AND invoice_id=? ORDER BY seq",
+                                        (self.owner, record_id))]
+
+    def _save(self, record, content=None, event="processed", details=None):
         with self.connection:
             self.connection.execute("INSERT INTO invoices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                                     (record["id"], self.owner, json.dumps(record)))
+            self.connection.execute("INSERT INTO invoice_audit(owner,invoice_id,time,event,payload) VALUES(?,?,?,?,?)",
+                                    (self.owner, record["id"], now(), event, json.dumps(details or {})))
             if content is not None:
                 self.connection.execute("INSERT OR REPLACE INTO source_documents VALUES (?,?)", (record["id"], content))
 
@@ -426,17 +464,17 @@ class Workspace:
     def _opts(record):
         return {"configurable": {"thread_id": record["thread"]}}
 
-    def process(self, source, old=None, content=None):
+    def process(self, source, old=None, content=None, audit_details=None):
         with LOCK:
             source = {**source, "id": old["id"] if old else uuid.uuid4().hex, "thread": uuid.uuid4().hex}
             source["threads"] = [*(old.get("threads", []) if old else []), source["thread"]]
             start = time.monotonic()
             history = [{key: record[key] for key in ("id", "fields", "status", "fingerprint") if key in record}
                        for record in self.records()]
-            result = self.graph.invoke({"source": source, "config": self.config()}, self._opts(source), context={"history": history})
+            result = self.graph.invoke({"source": source, "config": self.config()}, self._opts(source), context={"history": history, "policies": self.policies})
             record = result["record"]
             record["duration"] = source.get("read_ms", 0) + round((time.monotonic() - start) * 1000)
-            self._save(record, content)
+            self._save(record, content, "corrected" if old else "extracted", audit_details or {"fields": record["fields"], "items": record["items"], "evidence": record["evidence"]})
             return record
 
     def decide(self, record_id, role, action, note):
@@ -448,10 +486,10 @@ class Workspace:
             updated = {**result["record"], "duration": r["duration"]}
             if action == "correct":
                 self.graph.update_state(options, {"record": updated}, as_node="reporting")
-            self._save(updated)
+            self._save(updated, event=action, details=updated["decision"])
             return updated
 
-    def correct(self, record_id, role, fields, items):
+    def correct(self, record_id, role, fields, items, reason="Manual invoice review"):
         if role not in EDIT_ROLE:
             raise PermissionError("This role cannot correct invoice fields.")
         with LOCK:
@@ -459,11 +497,21 @@ class Workspace:
             if old["status"] in {"Approved", "Rejected"}:
                 raise ValueError("The invoice has reached a final decision.")
             source = {key: old.get(key) for key in ("filename", "format", "fingerprint", "text")}
-            evidence = {key: {"source": "Manual review", "method": "Corrected", "text": str(value)}
-                        for key, value in fields.items() if value is not None}
-            source.update(fields=fields, items=items, evidence=evidence, activity=list(old["activity"]))
+            changed = {key: {"before": old["fields"].get(key), "after": fields.get(key)}
+                       for key in old["fields"].keys() | fields.keys() if old["fields"].get(key) != fields.get(key)}
+            evidence = dict(old.get("evidence", {}))
+            for key in changed:
+                evidence[key] = {"source": "Manual review", "method": "Corrected", "text": str(fields.get(key))}
+            conflicts = [issue for issue in old.get("conflicts", [])
+                         if not any(issue.startswith(key + " differs") for key in changed)
+                         and not (items != old["items"] and issue.startswith("Line item at "))]
+            source.update(fields=fields, items=items, evidence=evidence, conflicts=conflicts,
+                          activity=list(old["activity"]))
             activity(source, role, "Completed", "Updated invoice fields and restarted checks.")
-            return self.process(source, old)
+            details = {"role": role, "reason": reason, "changes": changed,
+                       "previous_items": old["items"], "corrected_items": items,
+                       "previous_evidence": old.get("evidence", {})}
+            return self.process(source, old, audit_details=details)
 
     def purge_expired(self):
         cutoff = (datetime.now(timezone.utc) - timedelta(days=self.config()["retention"])).isoformat()
@@ -477,6 +525,7 @@ class Workspace:
                     self.checkpoint.delete_thread(thread)
                 with self.connection:
                     self.connection.execute("DELETE FROM source_documents WHERE invoice_id=?", (record_id,))
+                    self.connection.execute("DELETE FROM invoice_audit WHERE owner=? AND invoice_id=?", (self.owner, record_id))
                     self.connection.execute("DELETE FROM invoices WHERE id=?", (record_id,))
 
 
