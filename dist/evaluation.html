@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>FinPilot AI | Evaluation</title><link rel="stylesheet" href="styles.css"><link rel="icon" href="favicon.svg">
+ <style>.document{max-width:970px;margin:0 auto}.doc-header{margin-bottom:25px}.doc-header h1{font-size:2.65rem;margin:15px 0 8px}.document td{white-space:normal}.document .pad p+p{margin-top:10px}.document ul{margin-bottom:0}.document li+li{margin-top:6px}</style>
+</head>
+<body><main class="page document">
+ <header class="doc-header"><a class="btn small" href="./#project">Back to project</a><h1>FinPilot AI evaluation</h1><p class="muted">Measured on fictional invoices and controlled test cases</p></header>
+ <section class="panel"><header class="panel-head"><div><h2>Structured test dataset</h2><p>110 labelled records across normal, missing-field, total-mismatch and duplicate scenarios.</p></div></header>
+ <div class="table-wrap"><table class="table"><thead><tr><th scope="col">Check</th><th scope="col">Observed result</th><th scope="col">What was measured</th></tr></thead><tbody>
+ <tr><td>Development routing</td><td>28 / 28</td><td>Reached the expected draft or exception state.</td></tr>
+ <tr><td>Evaluation routing</td><td>82 / 82</td><td>Reached the expected state on the evaluation-labelled subset.</td></tr>
+ <tr><td>Structured field comparisons</td><td>1,650 / 1,650</td><td>15 spreadsheet values per record matched their generated labels, including missing dates.</td></tr>
+ <tr><td>Duplicate precision and recall</td><td>20 / 20 each</td><td>Twenty exact duplicates flagged with no false positives among the 110 cases. Additional checks cover fuzzy matches and distinct sequential references.</td></tr>
+ <tr><td>Journal balance</td><td>50 / 50</td><td>Every generated draft in the labelled suite balanced to the paise.</td></tr>
+ </tbody></table></div></section>
+ <section class="panel pad section-space"><h2>Browser trials</h2>
+ <ul><li>Processed eight files into ten invoice records, including text PDFs, a scanned PDF, JPG, PNG, XLSX, XLS and CSV.</li><li>Processed a separate mixed selection with three valid PDFs, two images and a deliberately broken PDF. The broken file showed a failed status and the remaining files each produced a result.</li><li>Blocked approval on a total mismatch, corrected and rechecked the record, approved it and downloaded the journal. The decision persisted across reload.</li><li>Verified CSV, Excel, JSON and PDF report downloads. The automated suite also read back generated Excel and PDF files.</li><li>Observed OCR confusion between similar glyphs in GSTIN values. The affected invoices went to review.</li></ul></section>
+ <section class="panel pad section-space"><h2>Python workflow trials</h2>
+ <p>Automated tests covered all supported formats, seven Streamlit views, role restrictions, failure recovery and an approval resumed after reopening the SQLite database.</p>
+ <p>The optional local LLM is outside the measured results. The structured scores apply to controlled synthetic data and do not estimate OCR performance on real invoices, ledger-classification accuracy or tax compliance. The dashboard shows measured per-record processing time for uploads.</p>
+ </section>
+ <p class="footer-note">FinPilot AI · Manya Shah</p>
+</main></body></html>

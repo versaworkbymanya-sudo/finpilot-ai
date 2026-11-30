@@ -1,0 +1,506 @@
+{
+  "vendors": [
+    {
+      "name": "Example Vendor 01",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 02",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 03",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 04",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 05",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 06",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 07",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 08",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 09",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 10",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 11",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 12",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 13",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 14",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 15",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 16",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 17",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 18",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 19",
+      "account": "6000"
+    },
+    {
+      "name": "Example Vendor 20",
+      "account": "6000"
+    }
+  ],
+  "purchaseOrders": [
+    {
+      "number": "EVAL-PO-001",
+      "vendor": "Example Vendor 01",
+      "description": "Office supplies",
+      "unitPriceINR": 200,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-002",
+      "vendor": "Example Vendor 02",
+      "description": "Office supplies",
+      "unitPriceINR": 210,
+      "quantity": 5,
+      "received": 5
+    },
+    {
+      "number": "EVAL-PO-003",
+      "vendor": "Example Vendor 03",
+      "description": "Office supplies",
+      "unitPriceINR": 220,
+      "quantity": 6,
+      "received": 6
+    },
+    {
+      "number": "EVAL-PO-004",
+      "vendor": "Example Vendor 04",
+      "description": "Office supplies",
+      "unitPriceINR": 230,
+      "quantity": 7,
+      "received": 7
+    },
+    {
+      "number": "EVAL-PO-005",
+      "vendor": "Example Vendor 05",
+      "description": "Office supplies",
+      "unitPriceINR": 240,
+      "quantity": 8,
+      "received": 8
+    },
+    {
+      "number": "EVAL-PO-006",
+      "vendor": "Example Vendor 06",
+      "description": "Office supplies",
+      "unitPriceINR": 250,
+      "quantity": 9,
+      "received": 9
+    },
+    {
+      "number": "EVAL-PO-007",
+      "vendor": "Example Vendor 07",
+      "description": "Office supplies",
+      "unitPriceINR": 260,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-008",
+      "vendor": "Example Vendor 08",
+      "description": "Office supplies",
+      "unitPriceINR": 270,
+      "quantity": 5,
+      "received": 5
+    },
+    {
+      "number": "EVAL-PO-009",
+      "vendor": "Example Vendor 09",
+      "description": "Office supplies",
+      "unitPriceINR": 280,
+      "quantity": 6,
+      "received": 6
+    },
+    {
+      "number": "EVAL-PO-010",
+      "vendor": "Example Vendor 10",
+      "description": "Office supplies",
+      "unitPriceINR": 290,
+      "quantity": 7,
+      "received": 7
+    },
+    {
+      "number": "EVAL-PO-011",
+      "vendor": "Example Vendor 11",
+      "description": "Office supplies",
+      "unitPriceINR": 300,
+      "quantity": 8,
+      "received": 8
+    },
+    {
+      "number": "EVAL-PO-012",
+      "vendor": "Example Vendor 12",
+      "description": "Office supplies",
+      "unitPriceINR": 310,
+      "quantity": 9,
+      "received": 9
+    },
+    {
+      "number": "EVAL-PO-013",
+      "vendor": "Example Vendor 13",
+      "description": "Office supplies",
+      "unitPriceINR": 320,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-014",
+      "vendor": "Example Vendor 14",
+      "description": "Office supplies",
+      "unitPriceINR": 330,
+      "quantity": 5,
+      "received": 5
+    },
+    {
+      "number": "EVAL-PO-015",
+      "vendor": "Example Vendor 15",
+      "description": "Office supplies",
+      "unitPriceINR": 340,
+      "quantity": 6,
+      "received": 6
+    },
+    {
+      "number": "EVAL-PO-016",
+      "vendor": "Example Vendor 16",
+      "description": "Office supplies",
+      "unitPriceINR": 350,
+      "quantity": 7,
+      "received": 7
+    },
+    {
+      "number": "EVAL-PO-017",
+      "vendor": "Example Vendor 17",
+      "description": "Office supplies",
+      "unitPriceINR": 360,
+      "quantity": 8,
+      "received": 8
+    },
+    {
+      "number": "EVAL-PO-018",
+      "vendor": "Example Vendor 18",
+      "description": "Office supplies",
+      "unitPriceINR": 370,
+      "quantity": 9,
+      "received": 9
+    },
+    {
+      "number": "EVAL-PO-019",
+      "vendor": "Example Vendor 19",
+      "description": "Office supplies",
+      "unitPriceINR": 380,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-020",
+      "vendor": "Example Vendor 20",
+      "description": "Office supplies",
+      "unitPriceINR": 390,
+      "quantity": 5,
+      "received": 5
+    },
+    {
+      "number": "EVAL-PO-021",
+      "vendor": "Example Vendor 01",
+      "description": "Office supplies",
+      "unitPriceINR": 400,
+      "quantity": 6,
+      "received": 6
+    },
+    {
+      "number": "EVAL-PO-022",
+      "vendor": "Example Vendor 02",
+      "description": "Office supplies",
+      "unitPriceINR": 410,
+      "quantity": 7,
+      "received": 7
+    },
+    {
+      "number": "EVAL-PO-023",
+      "vendor": "Example Vendor 03",
+      "description": "Office supplies",
+      "unitPriceINR": 420,
+      "quantity": 8,
+      "received": 8
+    },
+    {
+      "number": "EVAL-PO-024",
+      "vendor": "Example Vendor 04",
+      "description": "Office supplies",
+      "unitPriceINR": 430,
+      "quantity": 9,
+      "received": 9
+    },
+    {
+      "number": "EVAL-PO-025",
+      "vendor": "Example Vendor 05",
+      "description": "Office supplies",
+      "unitPriceINR": 440,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-026",
+      "vendor": "Example Vendor 06",
+      "description": "Office supplies",
+      "unitPriceINR": 450,
+      "quantity": 5,
+      "received": 5
+    },
+    {
+      "number": "EVAL-PO-027",
+      "vendor": "Example Vendor 07",
+      "description": "Office supplies",
+      "unitPriceINR": 460,
+      "quantity": 6,
+      "received": 6
+    },
+    {
+      "number": "EVAL-PO-028",
+      "vendor": "Example Vendor 08",
+      "description": "Office supplies",
+      "unitPriceINR": 470,
+      "quantity": 7,
+      "received": 7
+    },
+    {
+      "number": "EVAL-PO-029",
+      "vendor": "Example Vendor 09",
+      "description": "Office supplies",
+      "unitPriceINR": 480,
+      "quantity": 8,
+      "received": 8
+    },
+    {
+      "number": "EVAL-PO-030",
+      "vendor": "Example Vendor 10",
+      "description": "Office supplies",
+      "unitPriceINR": 490,
+      "quantity": 9,
+      "received": 9
+    },
+    {
+      "number": "EVAL-PO-031",
+      "vendor": "Example Vendor 11",
+      "description": "Office supplies",
+      "unitPriceINR": 500,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-032",
+      "vendor": "Example Vendor 12",
+      "description": "Office supplies",
+      "unitPriceINR": 510,
+      "quantity": 5,
+      "received": 5
+    },
+    {
+      "number": "EVAL-PO-033",
+      "vendor": "Example Vendor 13",
+      "description": "Office supplies",
+      "unitPriceINR": 520,
+      "quantity": 6,
+      "received": 6
+    },
+    {
+      "number": "EVAL-PO-034",
+      "vendor": "Example Vendor 14",
+      "description": "Office supplies",
+      "unitPriceINR": 530,
+      "quantity": 7,
+      "received": 7
+    },
+    {
+      "number": "EVAL-PO-035",
+      "vendor": "Example Vendor 15",
+      "description": "Office supplies",
+      "unitPriceINR": 540,
+      "quantity": 8,
+      "received": 8
+    },
+    {
+      "number": "EVAL-PO-036",
+      "vendor": "Example Vendor 16",
+      "description": "Office supplies",
+      "unitPriceINR": 550,
+      "quantity": 9,
+      "received": 9
+    },
+    {
+      "number": "EVAL-PO-037",
+      "vendor": "Example Vendor 17",
+      "description": "Office supplies",
+      "unitPriceINR": 560,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-038",
+      "vendor": "Example Vendor 18",
+      "description": "Office supplies",
+      "unitPriceINR": 570,
+      "quantity": 5,
+      "received": 5
+    },
+    {
+      "number": "EVAL-PO-039",
+      "vendor": "Example Vendor 19",
+      "description": "Office supplies",
+      "unitPriceINR": 580,
+      "quantity": 6,
+      "received": 6
+    },
+    {
+      "number": "EVAL-PO-040",
+      "vendor": "Example Vendor 20",
+      "description": "Office supplies",
+      "unitPriceINR": 590,
+      "quantity": 7,
+      "received": 7
+    },
+    {
+      "number": "EVAL-PO-041",
+      "vendor": "Example Vendor 01",
+      "description": "Office supplies",
+      "unitPriceINR": 600,
+      "quantity": 8,
+      "received": 8
+    },
+    {
+      "number": "EVAL-PO-042",
+      "vendor": "Example Vendor 02",
+      "description": "Office supplies",
+      "unitPriceINR": 610,
+      "quantity": 9,
+      "received": 9
+    },
+    {
+      "number": "EVAL-PO-043",
+      "vendor": "Example Vendor 03",
+      "description": "Office supplies",
+      "unitPriceINR": 620,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-044",
+      "vendor": "Example Vendor 04",
+      "description": "Office supplies",
+      "unitPriceINR": 630,
+      "quantity": 5,
+      "received": 5
+    },
+    {
+      "number": "EVAL-PO-045",
+      "vendor": "Example Vendor 05",
+      "description": "Office supplies",
+      "unitPriceINR": 640,
+      "quantity": 6,
+      "received": 6
+    },
+    {
+      "number": "EVAL-PO-046",
+      "vendor": "Example Vendor 06",
+      "description": "Office supplies",
+      "unitPriceINR": 650,
+      "quantity": 7,
+      "received": 7
+    },
+    {
+      "number": "EVAL-PO-047",
+      "vendor": "Example Vendor 07",
+      "description": "Office supplies",
+      "unitPriceINR": 660,
+      "quantity": 8,
+      "received": 8
+    },
+    {
+      "number": "EVAL-PO-048",
+      "vendor": "Example Vendor 08",
+      "description": "Office supplies",
+      "unitPriceINR": 670,
+      "quantity": 9,
+      "received": 9
+    },
+    {
+      "number": "EVAL-PO-049",
+      "vendor": "Example Vendor 09",
+      "description": "Office supplies",
+      "unitPriceINR": 680,
+      "quantity": 4,
+      "received": 4
+    },
+    {
+      "number": "EVAL-PO-050",
+      "vendor": "Example Vendor 10",
+      "description": "Office supplies",
+      "unitPriceINR": 690,
+      "quantity": 5,
+      "received": 5
+    }
+  ],
+  "chartOfAccounts": [
+    "1500 Equipment",
+    "6000 Operating expenses",
+    "1310 Input CGST",
+    "1320 Input SGST",
+    "1330 Input IGST",
+    "2100 Accounts payable"
+  ],
+  "taxRules": {
+    "version": "DEMO-INR-1",
+    "effectiveDate": "2026-01-01",
+    "rates": [
+      0,
+      5,
+      12,
+      18,
+      28
+    ],
+    "source": "Synthetic demo configuration"
+  }
+}

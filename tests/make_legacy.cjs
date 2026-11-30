@@ -1,0 +1,10 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const XLSX = require('../dist/vendor/xlsx.full.min.js');
+const samples = path.resolve(__dirname, '../dist/samples');
+const workbook = XLSX.read(fs.readFileSync(path.join(samples, 'invoice-template.xlsx')), {type:'buffer'});
+const sheet = workbook.Sheets[workbook.SheetNames[0]];
+XLSX.utils.sheet_add_aoa(sheet, [['DEMO-1009']], {origin:'E2'});
+sheet['!ref'] = 'A1:T2';
+const buffer = XLSX.write(workbook, {bookType:'biff8', type:'buffer'});
+fs.writeFileSync(path.join(samples,'invoice-legacy.xls'), buffer);

@@ -1,0 +1,3 @@
+﻿Vendor,Supplier GSTIN,Buyer,Buyer GSTIN,Invoice Number,Invoice Date,PO Number,Place of supply,Currency,Taxable Amount,GST Rate,CGST,SGST,IGST,Invoice Total,Item Description,Quantity,Unit Price,Line Amount,Item Tax Rate
+Meridian Office Supply,23AAAAA1000A1Z1,Bluebird Retail Studio,23DDDDD4000D1Z4,DEMO-1005,2026-11-27,PO-2401,23,INR,12000,18,1080.0,1080.0,0,14160.0,Desk organizers,10,1200,12000,18
+Kaveri Printworks,23CCCCC3000C1Z3,Bluebird Retail Studio,23DDDDD4000D1Z4,DEMO-1006,2026-11-27,PO-9999,23,INR,10000,18,900.0,900.0,0,11800.0,Printed brochures,20,500,10000,18

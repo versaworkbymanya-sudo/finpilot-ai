@@ -1,0 +1,77 @@
+{
+  "tolerance": 1,
+  "poTolerance": 1,
+  "retention": 30,
+  "rates": [
+    0,
+    5,
+    12,
+    18,
+    28
+  ],
+  "ruleVersion": "DEMO-INR-1",
+  "effectiveDate": "2026-01-01",
+  "vendors": [
+    {
+      "name": "Meridian Office Supply",
+      "gstin": "23AAAAA1000A1Z1",
+      "account": "6100 · Office supplies"
+    },
+    {
+      "name": "Indigo Cloud Services",
+      "gstin": "27BBBBB2000B1Z2",
+      "account": "6200 · Software & services"
+    },
+    {
+      "name": "Kaveri Printworks",
+      "gstin": "23CCCCC3000C1Z3",
+      "account": "6300 · Printing services"
+    }
+  ],
+  "accounts": {
+    "expense": "6000 · Operating expenses",
+    "asset": "1500 · Equipment",
+    "cgst": "1310 · Input CGST",
+    "sgst": "1320 · Input SGST",
+    "igst": "1330 · Input IGST",
+    "payable": "2100 · Accounts payable"
+  },
+  "orders": [
+    {
+      "number": "PO-2401",
+      "vendor": "Meridian Office Supply",
+      "items": [
+        {
+          "description": "Desk organizers",
+          "quantity": 10,
+          "received": 10,
+          "unitPrice": 1200
+        }
+      ]
+    },
+    {
+      "number": "PO-2402",
+      "vendor": "Indigo Cloud Services",
+      "items": [
+        {
+          "description": "Cloud subscription",
+          "quantity": 1,
+          "received": 1,
+          "unitPrice": 25000
+        }
+      ]
+    },
+    {
+      "number": "PO-2403",
+      "vendor": "Kaveri Printworks",
+      "items": [
+        {
+          "description": "Printed brochures",
+          "quantity": 20,
+          "received": 20,
+          "unitPrice": 500
+        }
+      ]
+    }
+  ]
+}

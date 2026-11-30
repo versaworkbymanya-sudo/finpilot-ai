@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>FinPilot AI | Architecture</title><link rel="stylesheet" href="styles.css"><link rel="icon" href="favicon.svg">
+ <style>.document{max-width:1000px;margin:0 auto}.doc-header{margin-bottom:25px}.doc-header h1{font-size:2.65rem;margin:15px 0 8px}.arch-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}.arch-grid .notice{margin:0}.decision{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:12px 0 0}.decision article{border-top:3px solid #6378e6;background:#f4f7ff;padding:12px;border-radius:6px;font-size:.88rem}.decision article:nth-child(2){border-color:#c98732}.decision article:nth-child(3){border-color:#278163}.decision b{display:block;margin-bottom:4px}.diagram-label{font-size:.78rem;text-transform:uppercase;letter-spacing:.08em;color:#596985;margin-top:13px}.flow{display:grid;gap:11px;list-style:none;padding-left:0}.flow li{border-left:4px solid #4055df;padding:8px 10px;background:#f5f7ff}.routes{margin:12px 0 0;padding-left:20px}.routes li{padding:4px 0}@media(max-width:650px){.arch-grid,.decision{grid-template-columns:1fr}}</style>
+</head>
+<body><main class="page document">
+ <header class="doc-header"><a class="btn small" href="./#project">Back to project</a><h1>FinPilot AI architecture</h1><p class="muted">Document processing, review routing and journal export</p></header>
+ <section class="panel pad"><h2>Invoice workflow</h2>
+ <ol class="flow">
+   <li><strong>Document intelligence</strong> extracts labelled fields and line items from document text, OCR or spreadsheet cells.</li>
+   <li><strong>Invoice validation</strong> checks required fields, dates, line-item arithmetic and invoice totals.</li>
+   <li><strong>Duplicate detection</strong> compares fingerprints and supplier and invoice references with earlier invoices.</li>
+   <li><strong>PO matching</strong> compares supplier, line description, unit price, ordered quantity and available receipt quantity.</li>
+   <li><strong>GST checks</strong> compare GSTIN format, place of supply, tax amounts and configured rates.</li>
+   <li><strong>Accounting</strong> generates a balanced draft from the chart of accounts when blocking checks are clear.</li>
+   <li><strong>Reporting and exceptions</strong> records results and routes invoices to draft review or an exception queue.</li>
+ </ol>
+ <h3>Review decisions</h3>
+ <div class="diagram-label">Routes from invoice processing</div>
+ <div class="decision" aria-label="Processing outcomes"><article><b>Unreadable document</b><p>Failed record → manual correction or rejection.</p></article><article><b>Blocking check</b><p>Exception queue → correct fields → rerun checks.</p></article><article><b>Balanced draft</b><p>Human approval → journal CSV export.</p></article></div>
+ </section>
+ <section class="panel pad section-space"><h2>Where the workflow runs</h2>
+ <div class="arch-grid">
+  <article class="notice"><b>Public app</b><p>Sites delivers the app assets. JavaScript runs document processing, checks and exports inside the visitor’s browser.</p></article>
+  <article class="notice"><b>Local Python app</b><p>Streamlit calls LangGraph nodes. SQLite stores invoice data, originals and workflow checkpoints. The graph pauses on a human interrupt.</p></article>
+  <article class="notice"><b>Optional local model</b><p>Ollama can suggest missing text fields for manual verification in the Python app. Calculations and approval gates use rules.</p></article>
+ </div></section>
+ <p class="footer-note">FinPilot AI · Manya Shah</p>
+</main></body></html>
