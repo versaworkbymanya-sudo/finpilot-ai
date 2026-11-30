@@ -1,0 +1,29 @@
+name: Import verified FinPilot upgrade
+on:
+  push:
+    branches: [upgrade/agentic-finpilot]
+    paths: [.github/workflows/import-tested-upgrade.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'versaworkbymanya-sudo/finpilot-ai'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify and merge the ten tested commits
+        run: |
+          set -eu
+          echo '23d07d9205f427818a954d6a3c68ef04e62727b1d0cb4b4f083b3dc42f3722c7  finpilot-upgrade.bundle' | sha256sum --check
+          git bundle verify finpilot-upgrade.bundle
+          git fetch ./finpilot-upgrade.bundle refs/heads/upgrade/agentic-finpilot
+          test "$(git rev-parse FETCH_HEAD)" = 9dc246b4391537821efe541ee91910b5fb7db440
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --no-ff --no-commit 9dc246b4391537821efe541ee91910b5fb7db440
+          git rm finpilot-upgrade.bundle .github/workflows/import-tested-upgrade.yml
+          git diff --cached --exit-code 9dc246b4391537821efe541ee91910b5fb7db440
+          git commit -m 'Publish verified phase commits on the upgrade branch'
+          git push origin HEAD:refs/heads/upgrade/agentic-finpilot
