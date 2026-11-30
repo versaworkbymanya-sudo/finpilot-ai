@@ -47,6 +47,9 @@ def database(path):
     return Workspace(owner="finance-workspace", database=path)
 
 
+from finance_tools import finance_summary
+
+
 def display_row(r):
     f = r["fields"]
     return {"Invoice number": f.get("number"), "Supplier": f.get("vendor"),
@@ -198,6 +201,7 @@ def main():
         events = [{"Invoice": r["fields"].get("number") or r["filename"], **event} for r in records for event in r["activity"]]
         st.dataframe(pd.DataFrame(sorted(events, key=lambda row: row["time"], reverse=True)), hide_index=True, width="stretch")
     elif page == "Reports":
+        st.json(finance_summary(records), expanded=False)
         frame = pd.DataFrame(map(display_row, records))
         st.dataframe(frame, hide_index=True, width="stretch")
         if not frame.empty:

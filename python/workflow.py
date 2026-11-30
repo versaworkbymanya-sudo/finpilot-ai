@@ -20,6 +20,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from documents import normal
+from finance_tools import Lookup, lookup, suggest_choice
 
 DEFAULTS = json.loads(Path(__file__).with_name("defaults.json").read_text())
 GSTIN = re.compile(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]")
@@ -165,7 +166,7 @@ def duplicates(state, runtime: Runtime[RunContext]):
 def purchase_order(state):
     r, cfg = state["record"], state["config"]
     index, agent, f = len(r["checks"]), "PO matching", r["fields"]
-    orders = [order for order in cfg["orders"] if f.get("po") and normal(order["number"]) == normal(f["po"])]
+    orders = lookup(r, cfg, agent, Lookup(registry="orders", key=f["po"])).matches if f.get("po") else []
     if not f.get("po"):
         r["po_status"] = "Unavailable"
         check(r, agent, "Purchase order", "n/a", "No order number. The demo allows non-PO invoices.")
@@ -179,10 +180,16 @@ def purchase_order(state):
         for line in r["items"]:
             match = next((x for x in available if normal(x["description"]) == normal(line["description"])), None)
             if not match:
+                candidate = suggest_choice("Find a possible PO description", line["description"],
+                                           [entry["description"] for entry in available])
+                if candidate:
+                    problems.append(f"verify proposed PO item {candidate} against invoice {line['description']}")
                 problems.append(f"unmatched item {line['description']}")
                 continue
             available.remove(match)
             receipt = match.get("received")
+            if receipt is None:
+                problems.append(f"receipt quantity unavailable for {line['description']}")
             if line["quantity"] > match["quantity"] or (receipt is not None and line["quantity"] > receipt):
                 problems.append(f"quantity discrepancy for {line['description']}")
             if abs(minor(line["unit_price"]) - minor(match["unitPrice"])) > minor(cfg["poTolerance"]):
@@ -210,7 +217,8 @@ def gst(state):
         check(r, agent, "GSTIN format", "fail", "A GSTIN does not match the demonstration format.")
     if sum(present_taxes) and (not vendor_gstin or not buyer_gstin or not re.fullmatch(r"\d{2}", f.get("place") or "")):
         check(r, agent, "Supply information", "review", "Confirm supplier and buyer GSTIN and place of supply.")
-    vendor = next((row for row in cfg["vendors"] if normal(row["name"]) == normal(f.get("vendor"))), None)
+    vendors = lookup(r, cfg, agent, Lookup(registry="vendors", key=f["vendor"])).matches if f.get("vendor") else []
+    vendor = next(iter(vendors), None)
     if vendor and vendor_gstin and vendor.get("gstin") and vendor["gstin"] != vendor_gstin:
         check(r, agent, "Vendor GSTIN", "review", "Supplier GSTIN differs from the vendor master.")
     if f.get("date") and f["date"] < cfg["effectiveDate"]:
@@ -233,10 +241,17 @@ def accounting(state):
     r, cfg = state["record"], state["config"]
     index, agent, f = len(r["checks"]), "Accounting", r["fields"]
     accounts = cfg["accounts"]
-    vendor = next((item for item in cfg["vendors"] if normal(item["name"]) == normal(f["vendor"])), {})
+    vendor = next(iter(lookup(r, cfg, agent, Lookup(registry="vendors", key=f["vendor"])).matches), {})
     asset = any(re.search(r"\b(laptop|machinery|equipment|server)\b", item["description"], re.I) for item in r["items"])
+    default_key = "asset" if asset else "expense"
+    default_account = lookup(r, cfg, agent, Lookup(registry="accounts", key=default_key)).matches[0]["account"]
+    if not asset and not vendor:
+        choice = suggest_choice("Suggest an expense or asset account", str([i["description"] for i in r["items"]]),
+                                [accounts["asset"], accounts["expense"]])
+        if choice:
+            r["suggested_account"] = {"account": choice, "verification": "Reviewer must verify classification"}
     base = minor(f.get("taxable")) + minor(f.get("charges"))
-    lines = [(accounts["asset"] if asset else vendor.get("account", accounts["expense"]), base, 0)]
+    lines = [(default_account if asset else vendor.get("account", default_account), base, 0)]
     for key in ("cgst", "sgst", "igst"):
         if f.get(key):
             lines.append((accounts[key], minor(f[key]), 0))

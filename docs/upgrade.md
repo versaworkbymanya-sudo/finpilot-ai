@@ -37,3 +37,7 @@ The supervisor selects the next pending financial check, skips draft accounting 
 ## Phase 3 model assistance
 
 python/documents.py now constrains Ollama generation to a schema of requested missing fields. The validator accepts a value with its verbatim enclosing passage, discards conflicting answers, and leaves deterministic fields untouched for human review. python/test_model.py covers unsupported values, conflicting candidates and unauthorized action keys. All 16 Python tests passed. A live CPU run of Ollama 0.40.19 and qwen2.5:0.5b returned FP-728 and its exact source passage while the stored number remained null. This single smoke test establishes connectivity and output handling only.
+
+## Phase 4 finance tools
+
+python/finance_tools.py provides typed, scoped register lookup, optional model selection from an explicit candidate list and approved supplier expenditure in paise. Workflow nodes record lookup results and reject a complete PO match when receipt evidence is absent. Semantic PO suggestions require reviewer verification. Streamlit reports include exception counts. The full suite passed 17 tests and the focused permissions and missing-receipt regression passed again after a field rename. Cumulative receipt consumption remains outside the existing single-invoice matching calculation.
