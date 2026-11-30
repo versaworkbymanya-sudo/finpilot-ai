@@ -1,5 +1,6 @@
 """Seven LangGraph nodes, a persisted human interrupt, and an invoice repository."""
 
+from copy import deepcopy
 import json
 import os
 import re
@@ -32,6 +33,8 @@ class State(TypedDict, total=False):
     source: dict[str, Any]
     config: dict[str, Any]
     record: dict[str, Any]
+    completed: list[str]
+    next_step: str
 
 
 class RunContext(TypedDict):
@@ -287,20 +290,68 @@ def enforce_review(record, role, action, note):
         raise ValueError("Add a reason for rejection or correction.")
 
 
+def supervise(state):
+    record = state["record"]
+    done = state.get("completed", [])
+    if record["status"] == "Failed":
+        target, reason = "reporting", "Processing failed. Escalate for human review."
+    else:
+        target = next((step for step in ("validation", "duplicates", "purchase_order", "gst")
+                       if step not in done), None)
+        if target:
+            reason = f"Document available. Required check {target} is pending."
+        elif blocked(record):
+            target, reason = "reporting", "Unresolved checks require human review."
+        elif "accounting" not in done:
+            target, reason = "accounting", "Checks resolved. Prepare a balanced draft."
+        else:
+            target, reason = "reporting", "Draft calculation complete. Request human review."
+    record.setdefault("routes", []).append({"time": now(), "target": target, "reason": reason})
+    return {"record": record, "next_step": target}
+
+
+def monitored(name, function):
+    def run(state, runtime: Runtime[RunContext]):
+        attempts = []
+        for attempt in range(1, 4):
+            start = time.monotonic()
+            # Discard partial mutations when an attempt fails.
+            working = dict(state, record=deepcopy(state.get("record", {})))
+            try:
+                result = function(working, runtime) if name == "duplicates" else function(working)
+                record = result["record"]
+                error = None
+            except (TimeoutError, ConnectionError) as exc:
+                record = working["record"] if "record" in state else document(state)["record"]
+                error = type(exc).__name__
+            attempts.append({"step": name, "attempt": attempt, "error": error,
+                             "duration_ms": round(1000 * (time.monotonic() - start)), "time": now()})
+            if error is None:
+                break
+        if error:
+            record = deepcopy(state["record"]) if "record" in state else document(state)["record"]
+            record.update(status="Failed", journal=[])
+            check(record, name, "Tool unavailable", "fail", f"{name} failed after three attempts.")
+        record.setdefault("execution", []).extend(attempts)
+        return {"record": record, "completed": [*state.get("completed", []), name]}
+    return run
+
+
 def make_workflow(checkpointer):
     graph = StateGraph(State, context_schema=RunContext)
-    for name, node in {"document": document, "validation": validation, "duplicates": duplicates,
-                       "purchase_order": purchase_order, "gst": gst, "accounting": accounting,
-                       "reporting": reporting, "human": human}.items():
-        graph.add_node(name, node)
+    nodes = {"document": document, "validation": validation, "duplicates": duplicates,
+             "purchase_order": purchase_order, "gst": gst, "accounting": accounting}
+    for name, node in nodes.items():
+        graph.add_node(name, monitored(name, node))
+        graph.add_edge(name, "supervisor")
+    graph.add_node("supervisor", supervise)
+    graph.add_node("reporting", reporting)
+    graph.add_node("human", human)
     graph.add_edge(START, "document")
-    graph.add_conditional_edges("document", lambda state: "reporting" if state["record"]["status"] == "Failed" else "validation",
-                                ["reporting", "validation"])
-    for a, b in [("validation", "duplicates"), ("duplicates", "purchase_order"), ("purchase_order", "gst"),
-                 ("accounting", "reporting"), ("reporting", "human"), ("human", END)]:
-        graph.add_edge(a, b)
-    graph.add_conditional_edges("gst", lambda state: "reporting" if blocked(state["record"]) else "accounting",
-                                ["reporting", "accounting"])
+    graph.add_conditional_edges("supervisor", lambda state: state["next_step"],
+                                [*list(nodes)[1:], "reporting"])
+    graph.add_edge("reporting", "human")
+    graph.add_edge("human", END)
     return graph.compile(checkpointer=checkpointer)
 
 

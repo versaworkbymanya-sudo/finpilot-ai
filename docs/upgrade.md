@@ -29,3 +29,7 @@ Baseline commit `3fe75b69e32836b351d5463cf48cfd3e08030c65`. Work on `upgrade/age
 10. Update README, diagrams, configuration, database/API/deployment documentation and a reproducible demo. Verify installation and a deployment smoke test.
 
 Keep python/requirements.txt, python/.env.example, python/app.py, python/workflow.py, python/documents.py and dist/app.mjs as integration points. Add narrow modules and tests for tools, retrieval, migrations and API when needed. Baseline dependencies are listed in python/requirements.txt, plus Node and system English Tesseract. Later phases require a supported local model runtime, embedding/vector search and an ASGI API server with multipart support. The original dataset, vendor assets and walkthrough remain available.
+
+## Phase 2 supervisor
+
+The supervisor selects the next pending financial check, skips draft accounting when findings block it and routes failed extraction or exhausted transient retries to human review. Each monitored step records attempts, typed errors and elapsed time. Failed attempts discard partial mutations. The human interrupt and node name are retained for existing approval checkpoints. The suite passed 15 tests including injected transient failures, retry exhaustion and blocked accounting. Changed python/workflow.py and added python/test_supervisor.py.
