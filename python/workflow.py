@@ -1,6 +1,7 @@
 """Seven LangGraph nodes, a persisted human interrupt, and an invoice repository."""
 
 from copy import deepcopy
+import hashlib
 import json
 import os
 import re
@@ -309,7 +310,7 @@ def human(state):
     role, action, note = decision["role"], decision["action"], decision["note"]
     enforce_review(r, role, action, note)
     r["status"] = {"approve": "Approved", "reject": "Rejected", "correct": "Correction requested"}[action]
-    r["decision"] = {"role": role, "action": action, "note": note, "time": now()}
+    r["decision"] = {"role": role, "action": action, "note": note, "actor": decision.get("actor", role), "time": now()}
     r["updated"] = now()
     activity(r, role, r["status"], note or "Balanced journal approved for export.")
     return {"record": r}
@@ -405,6 +406,8 @@ class Workspace:
         self.connection.execute("CREATE TABLE IF NOT EXISTS invoices (id TEXT PRIMARY KEY, owner TEXT, data TEXT)")
         self.connection.execute("CREATE TABLE IF NOT EXISTS config (owner TEXT PRIMARY KEY, data TEXT)")
         self.connection.execute("CREATE TABLE IF NOT EXISTS source_documents (invoice_id TEXT PRIMARY KEY, data BLOB)")
+        self.connection.execute("CREATE TABLE IF NOT EXISTS invoice_files (digest TEXT PRIMARY KEY, data BLOB NOT NULL)")
+        self.connection.execute("CREATE TABLE IF NOT EXISTS file_refs (invoice_id TEXT PRIMARY KEY, digest TEXT NOT NULL)")
         self.connection.execute("""CREATE TABLE IF NOT EXISTS invoice_audit
             (seq INTEGER PRIMARY KEY, owner TEXT, invoice_id TEXT, time TEXT, event TEXT, payload TEXT)""")
         self.connection.execute("CREATE INDEX IF NOT EXISTS audit_by_invoice ON invoice_audit(owner,invoice_id,seq)")
@@ -443,6 +446,10 @@ class Workspace:
     def original(self, record_id):
         self.get(record_id)
         row = self.connection.execute("SELECT data FROM source_documents WHERE invoice_id=?", (record_id,)).fetchone()
+        if row:
+            return row[0]
+        row = self.connection.execute("SELECT data FROM invoice_files JOIN file_refs USING(digest) WHERE invoice_id=?",
+                                      (record_id,)).fetchone()
         return row[0] if row else None
 
     def audit(self, record_id):
@@ -456,9 +463,11 @@ class Workspace:
             self.connection.execute("INSERT INTO invoices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                                     (record["id"], self.owner, json.dumps(record)))
             self.connection.execute("INSERT INTO invoice_audit(owner,invoice_id,time,event,payload) VALUES(?,?,?,?,?)",
-                                    (self.owner, record["id"], now(), event, json.dumps({**(details or {}), "actor": getattr(self, "actor", self.owner)})))
+                                    (self.owner, record["id"], now(), event, json.dumps({"actor": getattr(self, "actor", self.owner), **(details or {})})))
             if content is not None:
-                self.connection.execute("INSERT OR REPLACE INTO source_documents VALUES (?,?)", (record["id"], content))
+                digest = hashlib.sha256(content).hexdigest()
+                self.connection.execute("INSERT OR IGNORE INTO invoice_files VALUES(?,?)", (digest, content))
+                self.connection.execute("INSERT OR REPLACE INTO file_refs VALUES(?,?)", (record["id"], digest))
 
     @staticmethod
     def _opts(record):
@@ -477,12 +486,22 @@ class Workspace:
             self._save(record, content, "corrected" if old else "extracted", audit_details or {"fields": record["fields"], "items": record["items"], "evidence": record["evidence"]})
             return record
 
+    def _recover_decision(self, record):
+        snapshot = self.graph.get_state(self._opts(record))
+        saved = snapshot.values.get("record", {}) if snapshot.values else {}
+        decision = saved.get("decision")
+        if not decision or decision == record.get("decision") or saved["updated"] < record["updated"]:
+            return record
+        recovered = {**saved, "duration": record["duration"]}
+        self._save(recovered, event=decision["action"], details={**decision, "recovered": True})
+        return recovered
+
     def decide(self, record_id, role, action, note):
         with LOCK:
-            r = self.get(record_id)
+            r = self._recover_decision(self.get(record_id))
             enforce_review(r, role, action, note)
             options = self._opts(r)
-            result = self.graph.invoke(Command(resume={"role": role, "action": action, "note": note}), options)
+            result = self.graph.invoke(Command(resume={"role": role, "action": action, "note": note, "actor": getattr(self, "actor", role)}), options)
             updated = {**result["record"], "duration": r["duration"]}
             if action == "correct":
                 self.graph.update_state(options, {"record": updated}, as_node="reporting")
@@ -493,7 +512,7 @@ class Workspace:
         if role not in EDIT_ROLE:
             raise PermissionError("This role cannot correct invoice fields.")
         with LOCK:
-            old = self.get(record_id)
+            old = self._recover_decision(self.get(record_id))
             if old["status"] in {"Approved", "Rejected"}:
                 raise ValueError("The invoice has reached a final decision.")
             source = {key: old.get(key) for key in ("filename", "format", "fingerprint", "text")}
@@ -524,6 +543,8 @@ class Workspace:
                 for thread in record.get("threads", [record["thread"]]):
                     self.checkpoint.delete_thread(thread)
                 with self.connection:
+                    self.connection.execute("DELETE FROM file_refs WHERE invoice_id=?", (record_id,))
+                    self.connection.execute("DELETE FROM invoice_files WHERE NOT EXISTS (SELECT 1 FROM file_refs WHERE file_refs.digest=invoice_files.digest)")
                     self.connection.execute("DELETE FROM source_documents WHERE invoice_id=?", (record_id,))
                     self.connection.execute("DELETE FROM invoice_audit WHERE owner=? AND invoice_id=?", (self.owner, record_id))
                     self.connection.execute("DELETE FROM invoices WHERE id=?", (record_id,))

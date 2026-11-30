@@ -16,7 +16,7 @@ from pathlib import Path
 
 import fitz
 from xlrd import XLRDError
-import pandas as pd
+from intake_limits import bounded_rows, spreadsheets
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -217,6 +217,8 @@ def _pdf(data):
 
 def _image(data):
     with Image.open(io.BytesIO(data)) as original:
+        if original.format not in {"JPEG", "PNG"} or original.width * original.height > 16_000_000:
+            raise ValueError("Choose a JPG or PNG image of at most 16 megapixels")
         image = original.convert("RGB")
         image.thumbnail((2400, 2400))
         buffer = io.BytesIO()
@@ -299,12 +301,12 @@ def load_inputs(name, data):
         if suffix == ".csv":
             text = data.decode("utf-8-sig")
             dialect = csv.Sniffer().sniff(text.splitlines()[0], delimiters=",;\t")
-            results = _spreadsheet(list(csv.reader(io.StringIO(text), dialect)), "CSV")
+            results = _spreadsheet(bounded_rows(csv.reader(io.StringIO(text), dialect)), "CSV")
         elif suffix in {".xlsx", ".xls"}:
             results = []
-            for sheet, data_frame in pd.read_excel(io.BytesIO(data), sheet_name=None, header=None).items():
+            for sheet, rows in spreadsheets(data, suffix):
                 try:
-                    results.extend(_spreadsheet(data_frame.fillna("").values.tolist(), sheet))
+                    results.extend(_spreadsheet(rows, sheet))
                 except ValueError as exc:
                     results.append({"fields": {}, "evidence": {}, "items": [], "error": f"{sheet}: {exc}"})
         elif suffix in {".pdf", ".png", ".jpg", ".jpeg"}:
@@ -313,9 +315,11 @@ def load_inputs(name, data):
             results = [extracted]
         else:
             raise ValueError("Choose PDF, JPG, PNG, XLSX, XLS or CSV.")
+        if len(results) > 100:
+            raise ValueError("Each file may contain at most 100 invoices")
         if not results:
             raise ValueError("No invoice records found.")
-    except (ValueError, OSError, IndexError, csv.Error, subprocess.SubprocessError, RuntimeError, BadZipFile, XLRDError) as exc:
+    except (ValueError, OSError, IndexError, KeyError, Image.DecompressionBombError, csv.Error, subprocess.SubprocessError, RuntimeError, BadZipFile, XLRDError) as exc:
         results = [{"fields": {}, "evidence": {}, "items": [], "error": str(exc)[:220]}]
     elapsed = round((time.monotonic() - started) * 1000 / len(results))
     return [{**result, "filename": name, "format": suffix[1:].upper(), "read_ms": elapsed,

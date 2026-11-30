@@ -18,6 +18,9 @@ def access():
     roles = ["reviewer", "accountant", "administrator"]
     passwords = {role: os.environ.get("FINPILOT_" + role.upper() + "_PASSWORD") for role in roles}
     restricted = any(passwords.values())
+    if not restricted and os.environ.get("FINPILOT_LOCAL_DEMO") != "1":
+        st.error("Configure role passwords or explicitly enable FINPILOT_LOCAL_DEMO=1 for local fictional data.")
+        st.stop()
     if not restricted:
         st.sidebar.caption("Local demo. Use fictional data.")
         return "administrator"

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 import pandas as pd
+from http_limits import ApiLimits
 from reports import display_row, csv_bytes, pdf_report, excel_report
 from documents import Fields, Line, load_inputs
 from workflow import Workspace, EDIT_ROLE, export_journal
@@ -51,11 +52,17 @@ def create_api(database=None, identities=None):
 
     app = FastAPI(title="FinPilot AI", version="1.0", lifespan=lifespan)
 
-    def identity(authorization: str = Header(default="")):
+    def authenticate(authorization):
         scheme, _, token = authorization.partition(" ")
         digest = hashlib.sha256(token.encode()).hexdigest()
         user = next((u for u in app.state.users if hmac.compare_digest(u.sha256.get_secret_value(), digest)), None)
-        if scheme.lower() != "bearer" or not token or user is None:
+        return user if scheme.lower() == "bearer" and token else None
+
+    app.add_middleware(ApiLimits, authenticate=authenticate)
+
+    def identity(authorization: str = Header(default="")):
+        user = authenticate(authorization)
+        if user is None:
             raise HTTPException(401, "Sign in with an authorized workspace token")
         return user
 
