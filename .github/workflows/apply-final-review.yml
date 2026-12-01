@@ -1,0 +1,29 @@
+name: Publish verified final review
+on:
+  push:
+    branches: [upgrade/agentic-finpilot]
+    paths: [.github/workflows/apply-final-review.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'versaworkbymanya-sudo/finpilot-ai'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify reviewed tree and publish on upgrade branch
+        run: |
+          set -eu
+          echo '44640ed016da62afe5c06d9109f514e76ef2fdffca5f359b305cb5870def4d45  finpilot-final-review.bundle' | sha256sum --check
+          git bundle verify finpilot-final-review.bundle
+          git fetch ./finpilot-final-review.bundle HEAD
+          test "$(git rev-parse FETCH_HEAD)" = a4ac72f39770721a3a8bcfc264747b73dfecb77a
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --no-ff --no-commit a4ac72f39770721a3a8bcfc264747b73dfecb77a
+          git rm finpilot-final-review.bundle .github/workflows/apply-final-review.yml
+          git diff --cached --exit-code a4ac72f39770721a3a8bcfc264747b73dfecb77a
+          git commit -m 'Publish independently reviewed FinPilot fixes'
+          git push origin HEAD:refs/heads/upgrade/agentic-finpilot
