@@ -1,6 +1,8 @@
 """Seven LangGraph nodes, a persisted human interrupt, and an invoice repository."""
 
 from copy import deepcopy
+from contextlib import closing, contextmanager
+import receipts
 import hashlib
 import json
 import os
@@ -12,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from difflib import SequenceMatcher
 from pathlib import Path
-from threading import RLock
+from threading import RLock, local
 from typing import Any, TypedDict
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -26,7 +28,6 @@ from finance_tools import Lookup, lookup, suggest_choice
 
 DEFAULTS = json.loads(Path(__file__).with_name("defaults.json").read_text())
 GSTIN = re.compile(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]")
-LOCK = RLock()
 EXPORT_ROLE = {"reviewer", "accountant", "administrator"}
 EDIT_ROLE = {"accountant", "administrator"}
 REVIEW_ROLE = {"reviewer", "administrator"}
@@ -43,6 +44,8 @@ class State(TypedDict, total=False):
 class RunContext(TypedDict):
     history: list[dict[str, Any]]
     policies: Knowledge
+    db: sqlite3.Connection
+    owner: str
 
 
 def now():
@@ -166,7 +169,7 @@ def duplicates(state, runtime: Runtime[RunContext]):
     return {"record": r}
 
 
-def purchase_order(state):
+def purchase_order(state, runtime: Runtime[RunContext]):
     r, cfg = state["record"], state["config"]
     index, agent, f = len(r["checks"]), "PO matching", r["fields"]
     orders = lookup(r, cfg, agent, Lookup(registry="orders", key=f["po"])).matches if f.get("po") else []
@@ -180,11 +183,15 @@ def purchase_order(state):
         po = orders[0]
         problems = [] if normal(po["vendor"]) == normal(f["vendor"]) else ["vendor differs"]
         available = list(po["items"])
+        suggestion_attempted = False
         for line in r["items"]:
             match = next((x for x in available if normal(x["description"]) == normal(line["description"])), None)
             if not match:
-                candidate = suggest_choice("Find a possible PO description", line["description"],
-                                           [entry["description"] for entry in available])
+                candidate = None
+                if not suggestion_attempted:
+                    candidate = suggest_choice("Find a possible PO description", line["description"],
+                                               [entry["description"] for entry in available])
+                    suggestion_attempted = True
                 if candidate:
                     problems.append(f"verify proposed PO item {candidate} against invoice {line['description']}")
                 problems.append(f"unmatched item {line['description']}")
@@ -197,6 +204,11 @@ def purchase_order(state):
                 problems.append(f"quantity discrepancy for {line['description']}")
             if abs(minor(line["unit_price"]) - minor(match["unitPrice"])) > minor(cfg["poTolerance"]):
                 problems.append(f"price discrepancy for {line['description']}")
+        if not problems:
+            try:
+                receipts.check_capacity(runtime.context["db"], runtime.context["owner"], r, cfg)
+            except ValueError as exc:
+                problems.append(str(exc))
         if not r["items"]:
             problems.append("invoice lines unavailable")
         r["po_status"] = "Partially matched" if problems else "Matched"
@@ -360,18 +372,20 @@ def monitored(name, function):
             # Discard partial mutations when an attempt fails.
             working = dict(state, record=deepcopy(state.get("record", {})))
             try:
-                result = function(working, runtime) if name in {"duplicates", "investigation"} else function(working)
+                result = function(working, runtime) if name in {"duplicates", "purchase_order", "investigation"} else function(working)
                 record = result["record"]
                 error = None
             except (TimeoutError, ConnectionError) as exc:
-                record = working["record"] if "record" in state else document(state)["record"]
+                record = None
                 error = type(exc).__name__
             attempts.append({"step": name, "attempt": attempt, "error": error,
                              "duration_ms": round(1000 * (time.monotonic() - start)), "time": now()})
             if error is None:
                 break
         if error:
-            record = deepcopy(state["record"]) if "record" in state else document(state)["record"]
+            record = deepcopy(state["record"]) if "record" in state else {
+                **state["source"], "checks": [], "activity": [], "decision": None, "duplicate": None,
+                "po_status": "Pending", "rule_version": state["config"]["ruleVersion"], "updated": now()}
             record.update(status="Failed", journal=[])
             check(record, name, "Tool unavailable", "fail", f"{name} failed after three attempts.")
         record.setdefault("execution", []).extend(attempts)
@@ -397,6 +411,15 @@ def make_workflow(checkpointer):
     return graph.compile(checkpointer=checkpointer)
 
 
+class StaleInvoice(ValueError):
+    pass
+
+
+def verify_revision(record, expected):
+    if expected is not None and record["updated"] != expected:
+        raise StaleInvoice("Invoice changed. Refresh and review the latest revision.")
+
+
 class Workspace:
     def __init__(self, owner="local-demo", database=None):
         self.owner = owner
@@ -412,9 +435,34 @@ class Workspace:
             (seq INTEGER PRIMARY KEY, owner TEXT, invoice_id TEXT, time TEXT, event TEXT, payload TEXT)""")
         self.connection.execute("CREATE INDEX IF NOT EXISTS audit_by_invoice ON invoice_audit(owner,invoice_id,seq)")
         self.connection.commit()
+        self._lock = RLock()
+        tenant_key = hashlib.sha256(self.owner.encode()).hexdigest()
+        self._writer_path = str(Path(self.path).resolve()) + "." + tenant_key + ".writer"
+        self._guard_state = local()
+        self.connection.execute("CREATE TABLE IF NOT EXISTS pending_review(owner TEXT, invoice TEXT, PRIMARY KEY(owner,invoice))")
+        self.connection.execute("CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY)")
         self.policies = Knowledge(self.path, self.owner)
         self.checkpoint = SqliteSaver(self.connection)
         self.graph = make_workflow(self.checkpoint)
+        migration = "receipt-use-v1/" + self.owner
+        if not self.connection.execute("SELECT 1 FROM migrations WHERE name=?", (migration,)).fetchone():
+            with self.write_guard():
+                receipts.initialize(self.connection, self.owner, migration, self.graph)
+
+    @contextmanager
+    def write_guard(self):
+        # SqliteSaver commits independently. Use a separate on-disk SQLite lock
+        # across the checkpoint and business transactions, shared by all clients.
+        if getattr(self._guard_state, "active", False):
+            yield
+            return
+        with self._lock, closing(sqlite3.connect(self._writer_path, timeout=30)) as gate:
+            gate.execute("BEGIN IMMEDIATE")
+            self._guard_state.active = True
+            try:
+                yield
+            finally:
+                self._guard_state.active = False
 
     def close(self):
         self.connection.close()
@@ -426,15 +474,29 @@ class Workspace:
     def save_config(self, role, config):
         if role != "administrator":
             raise PermissionError("Only administrators can edit configuration.")
-        with LOCK, self.connection:
+        with self.write_guard(), self.connection:
+            receipts.validate_register_change(self.connection, self.owner, self.config(), config)
             self.connection.execute("INSERT OR REPLACE INTO config VALUES (?,?)", (self.owner, json.dumps(config)))
 
+    def reconcile_pending(self, invoice=None):
+        sql = "SELECT i.data FROM pending_review p JOIN invoices i ON i.id=p.invoice AND i.owner=p.owner WHERE p.owner=?"
+        params = [self.owner]
+        if invoice is not None:
+            sql += " AND p.invoice=?"
+            params.append(invoice)
+        if self.connection.execute(sql, params).fetchone():
+            with self.write_guard():
+                for (data,) in self.connection.execute(sql, params).fetchall():
+                    self._recover_decision(json.loads(data))
+
     def records(self):
+        self.reconcile_pending()
         cutoff = (datetime.now(timezone.utc) - timedelta(days=self.config()["retention"])).isoformat()
         return [record for (data,) in self.connection.execute("SELECT data FROM invoices WHERE owner=? ORDER BY rowid", (self.owner,))
                 if (record := json.loads(data))["updated"] >= cutoff]
 
     def get(self, record_id):
+        self.reconcile_pending(record_id)
         row = self.connection.execute("SELECT data FROM invoices WHERE owner=? AND id=?", (self.owner, record_id)).fetchone()
         if row:
             record = json.loads(row[0])
@@ -460,8 +522,15 @@ class Workspace:
 
     def _save(self, record, content=None, event="processed", details=None):
         with self.connection:
-            self.connection.execute("INSERT INTO invoices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            cursor = self.connection.execute("INSERT INTO invoices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE invoices.owner=excluded.owner",
                                     (record["id"], self.owner, json.dumps(record)))
+            self.connection.execute("DELETE FROM pending_review WHERE owner=? AND invoice=?", (self.owner, record["id"]))
+            if cursor.rowcount != 1:
+                raise LookupError("Invoice is unavailable")
+            if record["status"] == "Approved":
+                receipts.write_usage(self.connection, self.owner, record)
+            else:
+                self.connection.execute("DELETE FROM receipt_use WHERE owner=? AND invoice=?", (self.owner, record["id"]))
             self.connection.execute("INSERT INTO invoice_audit(owner,invoice_id,time,event,payload) VALUES(?,?,?,?,?)",
                                     (self.owner, record["id"], now(), event, json.dumps({"actor": getattr(self, "actor", self.owner), **(details or {})})))
             if content is not None:
@@ -473,33 +542,48 @@ class Workspace:
     def _opts(record):
         return {"configurable": {"thread_id": record["thread"]}}
 
-    def process(self, source, old=None, content=None, audit_details=None):
-        with LOCK:
-            source = {**source, "id": old["id"] if old else uuid.uuid4().hex, "thread": uuid.uuid4().hex}
-            source["threads"] = [*(old.get("threads", []) if old else []), source["thread"]]
-            start = time.monotonic()
-            history = [{key: record[key] for key in ("id", "fields", "status", "fingerprint") if key in record}
-                       for record in self.records()]
-            result = self.graph.invoke({"source": source, "config": self.config()}, self._opts(source), context={"history": history, "policies": self.policies})
-            record = result["record"]
-            record["duration"] = source.get("read_ms", 0) + round((time.monotonic() - start) * 1000)
-            self._save(record, content, "corrected" if old else "extracted", audit_details or {"fields": record["fields"], "items": record["items"], "evidence": record["evidence"]})
-            return record
+    def process(self, source, content=None):
+        with self.write_guard():
+            return self._process(source, content=content)
+
+    def _process(self, source, old=None, content=None, audit_details=None):
+        source = {**source, "id": old["id"] if old else uuid.uuid4().hex, "thread": uuid.uuid4().hex}
+        source["threads"] = [*(old.get("threads", []) if old else []), source["thread"]]
+        start = time.monotonic()
+        history = [{key: record[key] for key in ("id", "fields", "status", "fingerprint") if key in record}
+                   for record in self.records()]
+        result = self.graph.invoke({"source": source, "config": self.config()}, self._opts(source), context={"history": history, "policies": self.policies, "db": self.connection, "owner": self.owner})
+        record = result["record"]
+        record["duration"] = source.get("read_ms", 0) + round((time.monotonic() - start) * 1000)
+        self._save(record, content, "corrected" if old else "extracted", audit_details or {"fields": record["fields"], "items": record["items"], "evidence": record["evidence"]})
+        return record
 
     def _recover_decision(self, record):
         snapshot = self.graph.get_state(self._opts(record))
         saved = snapshot.values.get("record", {}) if snapshot.values else {}
+        if saved and (saved.get("id") != record["id"] or saved.get("thread") != record["thread"]):
+            raise ValueError("Checkpoint identity mismatch. Operator reconciliation required")
         decision = saved.get("decision")
         if not decision or decision == record.get("decision") or saved["updated"] < record["updated"]:
             return record
+        if decision["action"] == "correct" and not snapshot.next:
+            self.graph.update_state(self._opts(record), {"record": saved}, as_node="reporting")
         recovered = {**saved, "duration": record["duration"]}
         self._save(recovered, event=decision["action"], details={**decision, "recovered": True})
         return recovered
 
-    def decide(self, record_id, role, action, note):
-        with LOCK:
+    def decide(self, record_id, role, action, note, expected_revision=None):
+        if role not in REVIEW_ROLE:
+            raise PermissionError("Reviewer access required")
+        with self.write_guard():
             r = self._recover_decision(self.get(record_id))
+            verify_revision(r, expected_revision)
             enforce_review(r, role, action, note)
+            with self.connection:
+                if action == "approve":
+                    receipts.check_capacity(self.connection, self.owner, r, self.config())
+                    receipts.write_usage(self.connection, self.owner, r)
+                self.connection.execute("INSERT OR IGNORE INTO pending_review VALUES(?,?)", (self.owner, record_id))
             options = self._opts(r)
             result = self.graph.invoke(Command(resume={"role": role, "action": action, "note": note, "actor": getattr(self, "actor", role)}), options)
             updated = {**result["record"], "duration": r["duration"]}
@@ -508,11 +592,12 @@ class Workspace:
             self._save(updated, event=action, details=updated["decision"])
             return updated
 
-    def correct(self, record_id, role, fields, items, reason="Manual invoice review"):
+    def correct(self, record_id, role, fields, items, reason="Manual invoice review", expected_revision=None):
         if role not in EDIT_ROLE:
             raise PermissionError("This role cannot correct invoice fields.")
-        with LOCK:
+        with self.write_guard():
             old = self._recover_decision(self.get(record_id))
+            verify_revision(old, expected_revision)
             if old["status"] in {"Approved", "Rejected"}:
                 raise ValueError("The invoice has reached a final decision.")
             source = {key: old.get(key) for key in ("filename", "format", "fingerprint", "text")}
@@ -530,14 +615,16 @@ class Workspace:
             details = {"role": role, "reason": reason, "changes": changed,
                        "previous_items": old["items"], "corrected_items": items,
                        "previous_evidence": old.get("evidence", {})}
-            return self.process(source, old, audit_details=details)
+            return self._process(source, old, audit_details=details)
 
     def purge_expired(self):
         cutoff = (datetime.now(timezone.utc) - timedelta(days=self.config()["retention"])).isoformat()
-        with LOCK:
+        with self.write_guard():
             expired = [(record_id, json.loads(data)) for record_id, data in
                        self.connection.execute("SELECT id,data FROM invoices WHERE owner=?", (self.owner,))]
             for record_id, record in expired:
+                if self.connection.execute("SELECT 1 FROM pending_review WHERE owner=? AND invoice=?", (self.owner, record_id)).fetchone():
+                    continue
                 if record["updated"] >= cutoff:
                     continue
                 for thread in record.get("threads", [record["thread"]]):

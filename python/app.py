@@ -43,7 +43,7 @@ def access():
     return st.session_state["role"]
 
 
-@st.cache_resource
+@st.cache_resource(scope="session", on_release=lambda ws: ws.close())
 def database(path):
     return Workspace(owner="finance-workspace", database=path)
 
@@ -83,7 +83,7 @@ def invoice_panel(workspace, invoice, role):
             journal.insert(0, "Invoice number", fields.get("number"))
             st.download_button("Export approved journal", csv_bytes(journal), "approved-journal.csv", "text/csv")
         if invoice["status"] not in {"Approved", "Rejected"} and role in REVIEW_ROLE:
-            with st.form("decision"):
+            with st.form("decision_" + invoice["id"] + invoice["updated"]):
                 note = st.text_area("Reviewer note")
                 col1, col2, col3 = st.columns(3)
                 approve = col1.form_submit_button("Approve journal", disabled=invoice["status"] != "Draft ready")
@@ -91,13 +91,13 @@ def invoice_panel(workspace, invoice, role):
                 reject = col3.form_submit_button("Reject invoice")
                 if approve or correct or reject:
                     try:
-                        workspace.decide(invoice["id"], role, "approve" if approve else "correct" if correct else "reject", note)
+                        workspace.decide(invoice["id"], role, "approve" if approve else "correct" if correct else "reject", note, expected_revision=invoice["updated"])
                         st.rerun()
                     except (ValueError, PermissionError) as exc:
                         st.error(str(exc))
         if invoice["status"] not in {"Approved", "Rejected"} and role in EDIT_ROLE:
             with st.expander("Correct fields and rerun checks"):
-                with st.form("correct_invoice"):
+                with st.form("correct_" + invoice["id"] + invoice["updated"]):
                     field_text = st.text_area("Invoice fields (JSON)", json.dumps(fields, indent=2), height=290)
                     item_text = "\n".join(" | ".join(str(line.get(k) if line.get(k) is not None else "") for k in ("description", "quantity", "unit_price", "taxable", "rate")) for line in invoice["items"])
                     items = st.text_area("Line items: description | quantity | unit price | taxable amount | GST rate", item_text)
@@ -108,7 +108,7 @@ def invoice_panel(workspace, invoice, role):
                             if len(result["items"]) != len([line for line in items.splitlines() if line.strip()]):
                                 raise ValueError("Check the line-item format.")
                             verified_items = [Line(**{**line, "source": "Manual review"}).model_dump() for line in result["items"]]
-                            workspace.correct(invoice["id"], role, verified, verified_items)
+                            workspace.correct(invoice["id"], role, verified, verified_items, expected_revision=invoice["updated"])
                             st.rerun()
                         except (ValueError, PermissionError) as exc:
                             st.error(str(exc))

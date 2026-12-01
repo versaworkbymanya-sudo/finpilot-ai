@@ -4,6 +4,7 @@ import logging
 import os
 import time
 import urllib.request
+from local_model import open_local
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from documents import normal
@@ -56,7 +57,7 @@ def suggest_choice(task: str, evidence: str, choices: list[str]) -> str | None:
     req = urllib.request.Request("http://127.0.0.1:11434/api/generate", data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as res:
+        with open_local(req, timeout=30) as res:
             value = json.loads(json.loads(res.read(16384))["response"])["choice"]
         return value if value in allowed else None
     except (OSError, ValueError, KeyError, TypeError):
