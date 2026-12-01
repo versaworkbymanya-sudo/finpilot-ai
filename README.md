@@ -6,7 +6,7 @@ FinPilot AI is Manya Shah’s accounts payable portfolio project. It takes a bat
 
 The original Sites demo runs JavaScript in browser storage. This branch adds a connected Python workspace, available at `/backend.html` **when served by the authenticated FastAPI service**. Raw GitHub files and a static-only host do not run Python. The existing public demo is a separate deployment.
 
-Start with [installation, deployment and the demo](docs/operations.md), [the baseline audit and phase log](docs/upgrade.md), and [the measured synthetic evaluation](docs/synthetic-evaluation.json). The supervisor runs deterministic financial checks, uses a dedicated investigation step for blocked cases and pauses for a human reviewer. Optional local model calls supply quoted suggestions. Public-model or payment-service credentials are unnecessary.
+See the [final independent review and outstanding limits](docs/final-review.md). Start with [installation, deployment and the demo](docs/operations.md), [the baseline audit and phase log](docs/upgrade.md), and [the measured synthetic evaluation](docs/synthetic-evaluation.json). The supervisor runs deterministic financial checks, uses a dedicated investigation step for blocked cases and pauses for a human reviewer. Optional local model calls supply quoted suggestions. Public-model or payment-service credentials are unnecessary.
 
 ## Public Sites edition
 
@@ -49,6 +49,6 @@ The checked-in fixtures cover supported upload types, OCR, corrections, approval
 
 ## Scope and known limits
 
-OCR output depends on scan quality, fonts and English document layout. The parser works best with labelled headers, recognizable line-item rows and the supplied spreadsheet template. A page-level confidence value accompanies OCR fields and is not a calibrated field accuracy score. Configure demo GST rates and the PO/vendor registers for the scenarios you want to show. GST validation covers configured sample checks and cannot establish legal compliance, eligibility or supplier registration. PO matching checks individual invoice quantities against the configured order and available receipts. It does not maintain cumulative receipt consumption. The demo generates exports only. The local app is intended to run on the local machine with fictional data.
+OCR output depends on scan quality, fonts and English document layout. The parser works best with labelled headers, recognizable line-item rows and the supplied spreadsheet template. A page-level confidence value accompanies OCR fields and is not a calibrated field accuracy score. Configure demo GST rates and the PO/vendor registers for the scenarios you want to show. GST validation covers configured sample checks and cannot establish legal compliance, eligibility or supplier registration. The Python edition checks remaining receipts at matching and approval and records cumulative consumption per workspace. The standalone browser demo checks individual invoice quantities. The demo generates exports only. The local app is intended to run on the local machine with fictional data.
 
 The labelled dataset is synthetic and tests the supplied forms and rules. Real-world extraction performance, company adoption, a production deployment of Python, and business savings have not been measured.

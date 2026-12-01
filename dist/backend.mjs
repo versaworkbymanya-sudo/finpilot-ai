@@ -18,7 +18,7 @@ function bind(id, event, callback) {
 function selected() { return records.find(row => row.id === el('register').value); }
 function render() {
   const r = selected();
-  el('detail').textContent = r ? JSON.stringify({status:r.status,checks:r.checks,journal:r.journal,
+  el('detail').textContent = r ? JSON.stringify({status:r.status,fields:r.fields,items:r.items,checks:r.checks,journal:r.journal,
     routes:r.routes, execution:r.execution, investigation:r.investigation}, null, 2) : 'No invoices yet.';
   el('edit').hidden = !r || role === 'reviewer' || ['Approved','Rejected'].includes(r.status);
   el('review').hidden = !r || role === 'accountant' || ['Approved','Rejected'].includes(r.status);
@@ -35,7 +35,7 @@ async function refresh(id) {
 }
 async function save(path, body) {
   const row = await (await request('invoices/' + selected().id + '/' + path, {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...body,expected_revision:selected().updated})})).json();
   await refresh(row.id);
   el('status').textContent = row.status;
 }

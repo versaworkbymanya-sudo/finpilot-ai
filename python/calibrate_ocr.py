@@ -2,7 +2,7 @@
 import io
 import json
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from documents import _ocr
+from documents import _ocr, document_lines
 
 
 def run():
@@ -18,7 +18,9 @@ def run():
         buf = io.BytesIO()
         small.resize(img.size).filter(ImageFilter.GaussianBlur(0.3)).save(buf,"PNG")
         result = _ocr(buf.getvalue())
-        rows.append((i%2, max(result.scores.values(), default=0), str(result).strip().partition(":")[2].strip() == expected))
+        record = document_lines([(1, result, "OCR")])
+        score = record["evidence"].get("number", {}).get("ocr_score", 0)
+        rows.append((i%2, score, record["fields"].get("number") == expected))
     dev = [r for r in rows if r[0]==0]
     def loss(t):
         return sum((4 if not good and score>=t else int(good and score<t)) for _,score,good in dev)

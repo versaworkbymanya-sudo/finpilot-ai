@@ -7,9 +7,11 @@ import json
 import os
 import re
 import subprocess
+from worker_io import run_parser
 import time
 import urllib.error
 import urllib.request
+from local_model import open_local
 from zipfile import BadZipFile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -22,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 class Fields(BaseModel):
-    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(strict=True, allow_inf_nan=False, str_max_length=4096)
     vendor: str | None = None
     vendor_gstin: str | None = None
     buyer: str | None = None
@@ -33,22 +35,22 @@ class Fields(BaseModel):
     po: str | None = None
     place: str | None = None
     currency: str | None = None
-    taxable: float | None = None
-    rate: float | None = None
-    cgst: float | None = None
-    sgst: float | None = None
-    igst: float | None = None
-    charges: float | None = None
-    total: float | None = None
+    taxable: float | None = Field(default=None, ge=-1e10, le=1e10)
+    rate: float | None = Field(default=None, ge=-1e10, le=1e10)
+    cgst: float | None = Field(default=None, ge=-1e10, le=1e10)
+    sgst: float | None = Field(default=None, ge=-1e10, le=1e10)
+    igst: float | None = Field(default=None, ge=-1e10, le=1e10)
+    charges: float | None = Field(default=None, ge=-1e10, le=1e10)
+    total: float | None = Field(default=None, ge=-1e10, le=1e10)
 
 
 class Line(BaseModel):
-    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(strict=True, allow_inf_nan=False, str_max_length=4096)
     description: str
-    quantity: float
-    unit_price: float
-    taxable: float
-    rate: float | None = None
+    quantity: float = Field(ge=0, le=1e10)
+    unit_price: float = Field(ge=0, le=1e10)
+    taxable: float = Field(ge=-1e10, le=1e10)
+    rate: float | None = Field(default=None, ge=-1e10, le=1e10)
     source: str = ""
 
 
@@ -301,7 +303,7 @@ def _local_suggestions(extracted):
                                      data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with open_local(request, timeout=60) as response:
                 raw = response.read(65537)
                 if len(raw) > 65536:
                     raise ValueError("Model response exceeds size limit")
@@ -320,7 +322,7 @@ def _local_suggestions(extracted):
     extracted["model_trace"] = "Local model unavailable or returned invalid JSON. Deterministic extraction retained."
 
 
-def load_inputs(name, data):
+def _parse_inputs(name, data):
     started = time.monotonic()
     suffix = Path(name).suffix.lower()
     fingerprint = hashlib.sha256(data).hexdigest()
@@ -340,7 +342,6 @@ def load_inputs(name, data):
                     results.append({"fields": {}, "evidence": {}, "items": [], "error": f"{sheet}: {exc}"})
         elif suffix in {".pdf", ".png", ".jpg", ".jpeg"}:
             extracted = document_lines(_pdf(data) if suffix == ".pdf" else _image(data))
-            _local_suggestions(extracted)
             results = [extracted]
         else:
             raise ValueError("Choose PDF, JPG, PNG, XLSX, XLS or CSV.")
@@ -358,3 +359,20 @@ def load_inputs(name, data):
     return [{**result, "filename": name, "format": suffix[1:].upper(), "read_ms": elapsed,
              "fingerprint": fingerprint if len(results) == 1 else f"{fingerprint}:{index}"}
             for index, result in enumerate(results)]
+
+
+def load_inputs(name, data):
+    """Run native document decoders in a bounded disposable worker."""
+    def failed(message):
+        return [{"filename": name, "fields": {}, "items": [], "evidence": {}, "error": message,
+                 "format": Path(name).suffix[1:].upper(), "fingerprint": hashlib.sha256(data).hexdigest()}]
+    if len(data) > 20 * 1024 * 1024 or len(name) > 255 or "\x00" in name:
+        return failed("Invoice exceeds the file or filename limit")
+    try:
+        rows = run_parser("invoice", name, data)
+    except (OSError, ValueError):
+        return failed("Document could not be processed within resource limits")
+    for row in rows:
+        if row.get("text"):
+            _local_suggestions(row)
+    return rows

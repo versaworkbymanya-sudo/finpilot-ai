@@ -21,9 +21,12 @@ def test_http_workflow(tmp_path):
         r = res.json()[0]
         base = "/api/invoices/"+r["id"]
         assert c.get(base+"/audit",headers=auth("c")).status_code == 404
-        change = dict(fields={**r["fields"],"total":29500},items=r["items"],reason="Checked original")
-        assert c.post(base+"/correction",json=change,headers=auth("a")).json()["status"] == "Draft ready"
-        body = {"action":"approve","note":"Verified"}
+        change = dict(expected_revision=r["updated"], fields={**r["fields"],"total":29500},items=r["items"],reason="Checked original")
+        corrected = c.post(base+"/correction",json=change,headers=auth("a")).json()
+        assert corrected["status"] == "Draft ready"
+        body = {"action":"approve","note":"Verified","expected_revision":r["updated"]}
+        assert c.post(base+"/decision",json=body,headers=auth("b")).status_code == 409
+        body["expected_revision"] = corrected["updated"]
         assert c.post(base+"/decision",json=body,headers=auth("a")).status_code == 403
         assert c.post(base+"/decision",json=body,headers=auth("b")).json()["status"] == "Approved"
         assert c.get(base+"/journal.csv",headers=auth("b")).content

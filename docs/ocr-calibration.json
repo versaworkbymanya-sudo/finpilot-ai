@@ -2,14 +2,14 @@
   "threshold": 54,
   "development": {
     "examples": 16,
-    "recognized": 13,
+    "recognized": 12,
     "incorrect_accepted": 0,
-    "correct_sent_to_review": 1
+    "correct_sent_to_review": 0
   },
   "held_out": {
     "examples": 16,
-    "recognized": 13,
+    "recognized": 12,
     "incorrect_accepted": 0,
-    "correct_sent_to_review": 1
+    "correct_sent_to_review": 0
   }
 }

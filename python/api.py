@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -15,7 +15,7 @@ import pandas as pd
 from http_limits import ApiLimits
 from reports import display_row, csv_bytes, pdf_report, excel_report
 from documents import Fields, Line, load_inputs
-from workflow import Workspace, EDIT_ROLE, export_journal
+from workflow import StaleInvoice, Workspace, EDIT_ROLE, export_journal
 from finance_tools import finance_summary
 
 
@@ -27,12 +27,16 @@ class Identity(BaseModel):
     sha256: SecretStr
 
 
-class Decision(BaseModel):
+class Revision(BaseModel):
+    expected_revision: str = Field(min_length=1, max_length=64)
+
+
+class Decision(Revision):
     action: Literal["approve", "reject", "correct"]
     note: str = Field(default="", max_length=1000)
 
 
-class Correction(BaseModel):
+class Correction(Revision):
     fields: Fields
     items: list[Line] = Field(max_length=500)
     reason: str = Field(min_length=1, max_length=1000)
@@ -60,11 +64,8 @@ def create_api(database=None, identities=None):
 
     app.add_middleware(ApiLimits, authenticate=authenticate)
 
-    def identity(authorization: str = Header(default="")):
-        user = authenticate(authorization)
-        if user is None:
-            raise HTTPException(401, "Sign in with an authorized workspace token")
-        return user
+    def identity(request: Request):
+        return request.state.identity
 
     def workspace(user=Depends(identity)):
         ws = Workspace(owner=user.workspace, database=database)
@@ -81,6 +82,10 @@ def create_api(database=None, identities=None):
     @app.exception_handler(PermissionError)
     async def denied(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=403)
+
+    @app.exception_handler(StaleInvoice)
+    async def stale(request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
@@ -110,12 +115,12 @@ def create_api(database=None, identities=None):
 
     @app.post("/api/invoices/{rid}/decision")
     def decide(rid: str, decision: Decision, ws=Depends(workspace), user=Depends(identity)):
-        return ws.decide(rid, user.role, decision.action, decision.note)
+        return ws.decide(rid, user.role, decision.action, decision.note, decision.expected_revision)
 
     @app.post("/api/invoices/{rid}/correction")
     def correct(rid: str, change: Correction, ws=Depends(workspace), user=Depends(identity)):
         return ws.correct(rid, user.role, change.fields.model_dump(),
-                          [i.model_dump() for i in change.items], change.reason)
+                          [i.model_dump() for i in change.items], change.reason, change.expected_revision)
 
     @app.get("/api/invoices/{rid}/audit")
     def audit(rid: str, ws=Depends(workspace)):

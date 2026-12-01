@@ -76,9 +76,11 @@ Routes and attempts are machine-readable decisions and timings. The model has no
 | invoice_audit | Ordered original extraction, corrections with before/after values, reviewer actions, actor and timestamps |
 | policy_chunks | Per-workspace filename, page, chunk, quoted text and local vector |
 
-Tables and indexes are created additively when opening a workspace. Earlier invoices have historical information in checkpoints and activity logs. The dedicated audit table starts recording at upgrade. Retention hides expired records and the administrator purge in Streamlit clears expired checkpoints, originals, audit events and invoices for its workspace. Policy replacements are atomic. The Knowledge.remove administrator operation deletes indexed passages. Source text in saved case evidence follows invoice retention. A crash after approval checkpoint persistence is reconciled on the next review or correction. Interrupted in-flight uploads can leave orphan checkpoints and are not a durable upload queue.
+Tables and indexes are created additively when opening a workspace. Earlier invoices have historical information in checkpoints and activity logs. The dedicated audit table starts recording at upgrade. Retention hides expired records and the administrator purge in Streamlit clears expired checkpoints, originals, audit events and invoices for its workspace. Policy replacements are atomic. The Knowledge.remove administrator operation deletes indexed passages. Source text in saved case evidence follows invoice retention. A pending-review marker lets register, audit and invoice reads reconcile a completed checkpoint. If the process stops before checkpoint completion, the receipt hold persists until an authorized decision or correction on that invoice. Interrupted in-flight uploads can leave orphan checkpoints and are not a durable upload queue.
 
 ## HTTP API
+
+For a decision or correction, set expected_revision to the updated timestamp displayed by the last register read. On HTTP 409 refresh the invoice and review the new values.
 
 Interactive schemas are at /docs and /openapi.json on the API host. Send Authorization with a Bearer token. Every /api request is authenticated. User and workspace come from the server-side identity mapping.
 
@@ -87,8 +89,8 @@ Interactive schemas are at /docs and /openapi.json on the API host. Send Authori
 | GET /api/session | Current user, role and workspace |
 | GET /api/invoices | Current workspace register and execution records |
 | POST /api/invoices | Multipart files, up to ten, accountant or administrator |
-| POST /api/invoices/{id}/correction | Full fields, items and reason; accountant or administrator |
-| POST /api/invoices/{id}/decision | Action approve, reject or correct and note; reviewer or administrator |
+| POST /api/invoices/{id}/correction | Full fields, items, reason and expected_revision; accountant or administrator |
+| POST /api/invoices/{id}/decision | Action approve, reject or correct, note and expected_revision; reviewer or administrator |
 | GET /api/invoices/{id}/journal.csv | Approved journal export |
 | GET /api/invoices/{id}/audit | Ordered invoice history |
 | GET /api/analytics | Approved spend in paise and exception counts |
@@ -106,4 +108,4 @@ Interactive schemas are at /docs and /openapi.json on the API host. Send Authori
 
 Run the Python and Node commands above. Run python/evaluate.py for the held-out structured metrics and python/calibrate_ocr.py for the single-font synthetic threshold experiment. Smaller time values may round to zero milliseconds. For the browser test, install Playwright and Chromium, point FINPILOT_TEST_URL at a disposable running authenticated API, set FINPILOT_TEST_TOKEN to its administrator test token and run node tests/backend-browser.cjs. Set CHROMIUM_PATH only for a separately installed Chromium executable. The test writes two synthetic invoices and downloads five files.
 
-The deployment smoke test was local. A public HTTPS backend, host-level backups, production identity provider, real invoice evaluation and multi-worker durability require separate verification. The PO matcher does not reserve quantities across approved invoices. Knowledge retrieval uses hashed word features. It can miss paraphrases. The supported analytics questions are predefined. Policy lookup, corrections, arithmetic and approvals stay anchored to actual workspace records.
+The deployment smoke test was local. A public HTTPS backend, host-level backups, production identity provider, real invoice evaluation and multi-worker durability require separate verification. The Python workspace charges cumulative receipt quantities under a workspace-specific SQLite write guard. Keep the database and its adjacent writer files on a local filesystem supporting SQLite locks. Retained historical approvals are imported when first opening a workspace. Reconcile previously purged approvals against opening quantities before adopting the ledger. Knowledge retrieval uses hashed word features. It can miss paraphrases. The supported analytics questions are predefined. Policy lookup, corrections, arithmetic and approvals stay anchored to actual workspace records.
